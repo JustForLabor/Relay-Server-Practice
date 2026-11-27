@@ -29,7 +29,7 @@
 ## 결과
 
 - 좋은 점
-  - 새 게임은 코어를 고치지 않고 게임 모듈 하나, 등록 목록 한 줄, protocol.md 6장의 절 하나로 붙는다.
+  - 새 게임은 코어를 고치지 않고 게임 모듈 하나, 등록 목록(`server/src/games/registry.c`) 한 줄, protocol.md 6장의 절 하나로 붙는다.
   - 같은 서버에서 권위적 방식과 릴레이 방식을 함께 돌리고 부하를 비교할 수 있다.
   - 코어 테스트와 게임 테스트를 따로 할 수 있다. Pong 진행 함수는 네트워크 없이 단위 테스트한다.
 - 대가
@@ -42,3 +42,13 @@
 
 - 다시 하기는 "방에 있는 사람 모두가 동의하면 같은 방에서 새 경기"로 정했다(2026-11-21, protocol.md 5.5절). 경기 상태는 매번 `match_create`로 새로 만들므로 약속을 바꾸지 않았다. 게임 종류를 바꿔 이어 하기가 필요해지면 다시 본다.
 - 게임 모듈이 코어에 더 많은 기능(타이머, 저장)을 요구하기 시작하면 `game_host`에 함수를 더하기 전에 정말 공통인지 먼저 따진다.
+
+## 경계 지키기 (2026-11-27)
+
+- 점검에서 코어의 `games.c`가 `games/pong.h` · `games/relay.h`를 include하고 `pong_game` · `relay_game`을 직접 참조하던 것을 찾았다. 게임 모듈은 같은 include 경로로 컴파일돼 코어 헤더를 써도 빌드가 막지 못했고, 게임 단위 테스트는 서버 전체와 링크했다.
+- 고친 것:
+  - 등록 목록은 게임 쪽 `games/registry.c`가 `game_api.h`의 `game_registry` · `game_registry_count`로 내놓는다. 코어는 구체 게임 이름을 모른다.
+  - Makefile은 게임 모듈과 게임 단위 테스트를 코어 include 경로 없이 컴파일하고, 게임 테스트를 게임 목적 파일만으로 링크한다. 게임이 `game_api.h` 밖의 코어에 기대면 빌드가 깨진다.
+  - `tools/check_layers.py`(`make check-layers`, `make test`의 첫 단계)가 규칙을 검사한다: `game_api.h`는 표준 헤더만, 게임은 `game_api.h`와 games/ 안 헤더만, 코어는 games/ 헤더와 게임이 내놓는 이름을 쓰지 않는다. 예전 구조에 돌리면 위반 4건으로 실패한다.
+  - Unity도 같은 경계로 정리했다: 공통 로비에 있던 Pong 입력 정책 제목 · 설명과 제목 "Relay Pong"을 게임(`IRoomGame.Title` · `BuildRoomOptions`)으로 옮겼다. 방 정보 줄의 Transport는 로비가, 게임 규칙 설명은 게임이 만든다.
+  - 같은 날 Unity의 통신 부분과 게임 부분을 어셈블리로 나눴다. 전에는 게임(`GameManager`)이 서버 주소를 갖고 `LobbyController.Begin`으로 접속을 시작했고, `Pong.Game`이 `Relay.Lobby`를 참조해 로비의 무엇이든 부를 수 있었다. 지금은 `Relay.Session`에 `IRoomGame`(세션 → 게임)과 `IRoomSession`(게임 → 세션)만 두고, `LobbyController`가 조립하는 쪽이 되어 `IRoomGame.Attach(session, uiRoot)`로 게임을 붙인다. `Pong.Game`은 `Relay.Lobby`를 참조하지 않으므로 게임이 로비 · 소켓을 직접 쓰면 컴파일되지 않는다. 네트워크 흉내 큐는 `Relay.Net`의 `RelayLink`로 옮겼다. 구조는 overview.md 7장.
