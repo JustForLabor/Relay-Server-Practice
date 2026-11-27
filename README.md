@@ -101,6 +101,7 @@ Unity Hub에서 [client-unity](client-unity/)를 Unity 6000.3.10f1로 연다. `A
 - [프로토콜](docs/protocol.md)
 - [설계 결정](docs/adr/)
 - [과거 측정 조건·원자료](docs/report-data/README.md)
+- [참고 자료와 외부 코드](docs/REFERENCES.md): 글꼴·라이브러리 출처, 입력 정책이 착안한 공개 자료, AI 사용 고지
 
 ## 라이선스
 
