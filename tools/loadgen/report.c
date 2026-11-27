@@ -5,6 +5,7 @@
 
 static const char *const FAIL_NAMES[F_COUNT] = {
     "socket", "connect", "server_full", "closed", "protocol", "tool_tx_overflow", "no_welcome",
+    "udp_bind_failed", "udp_required",
 };
 
 static void reasons(FILE *f, const uint64_t *v)
@@ -32,12 +33,17 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     const config *c = &g.cfg;
     const stats *s = &g.st;
     uint64_t expected = s->states_ok + s->ticks_skipped;
+    char tick_skip_ratio[32] = "null";
+    if (expected)
+        snprintf(tick_skip_ratio, sizeof tick_skip_ratio, "%.6f",
+                 (double)s->ticks_skipped / (double)expected);
     fprintf(f,
             "{\n  \"config\":{\"host\":\"%s\",\"port\":%u,\"bots\":%u,\"mode\":\"%s\","
             "\"duration_s\":%.1f,\"ramp_s\":%.1f,\"warmup_s\":%.1f,\"seed\":%u,\"win_score\":%u,"
-            "\"tick_hz\":%d},\n",
+            "\"input_policy\":%u,\"tick_hz\":%d},\n",
             c->host, (unsigned)c->port, c->bots, c->mode == MODE_UDP ? "udp" : "tcp",
-            c->duration_s, c->ramp_s, c->warmup_s, c->seed, (unsigned)c->win_score, TICK_HZ);
+            c->duration_s, c->ramp_s, c->warmup_s, c->seed, (unsigned)c->win_score,
+            (unsigned)c->input_policy, TICK_HZ);
     fprintf(f, "  \"window_s\":%.3f,\"window_unix_ms\":[%llu,%llu],\n", window_s,
             (unsigned long long)g.win_unix_ms[0], (unsigned long long)g.win_unix_ms[1]);
     fprintf(f, "  \"connect\":{\"ok\":%llu,\"fail\":%llu,\"fail_reasons\":",
@@ -45,8 +51,10 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     reasons(f, s->fail);
     fprintf(f, ",\"dropped_after_welcome\":%llu,\"drop_reasons\":", (unsigned long long)s->dropped);
     reasons(f, s->drop);
-    fprintf(f, "},\n  \"udp\":{\"bound\":%llu,\"fallback_tcp\":%llu,\"tx_err\":%llu},\n",
-            (unsigned long long)s->udp_bound, (unsigned long long)s->udp_fallback,
+    /* 묶기 실패는 WELCOME 뒤에만 생기므로 drop_reasons.udp_bind_failed와 같다. UDP 방을 TCP로
+     * 바꿔 쓰지 않으므로 그 봇은 경기하지 않는다. */
+    fprintf(f, "},\n  \"udp\":{\"bound\":%llu,\"bind_failed\":%llu,\"tx_err\":%llu},\n",
+            (unsigned long long)s->udp_bound, (unsigned long long)s->drop[F_UDP_BIND],
             (unsigned long long)s->udp_tx_err);
     fprintf(f,
             "  \"rooms_created\":%llu,\"joins_sent\":%llu,\"matches_started\":%llu,"
@@ -67,17 +75,68 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     fprintf(f,
             "  \"window\":{\"inputs_sent\":%llu,\"inputs_sent_udp\":%llu,\"states_rx\":%llu,"
             "\"states_rx_udp\":%llu,\"states_accepted\":%llu,\"ticks_skipped\":%llu,"
-            "\"tick_skip_ratio\":%.6f,\"states_reordered\":%llu,\"inputs_unreflected\":%llu,"
-            "\"latency_untracked\":%llu,\"pings_sent\":%llu,\"pongs_rx\":%llu}",
+            "\"tick_skip_ratio\":%s,\"states_reordered\":%llu,\"ack_sequence_skips\":%llu,"
+            "\"ack_observations\":%llu,\"latency_untracked\":%llu,\"pings_sent\":%llu,\"pongs_rx\":%llu,"
+            "\"pings_sent_udp\":%llu,\"pongs_rx_udp\":%llu}",
             (unsigned long long)s->inputs_sent, (unsigned long long)s->inputs_sent_udp,
             (unsigned long long)s->states_rx, (unsigned long long)s->states_rx_udp,
             (unsigned long long)s->states_ok, (unsigned long long)s->ticks_skipped,
-            expected ? (double)s->ticks_skipped / (double)expected : 0.0,
-            (unsigned long long)s->states_reordered, (unsigned long long)s->inputs_unreflected,
+            tick_skip_ratio,
+            (unsigned long long)s->states_reordered, (unsigned long long)s->ack_sequence_skips,
+            (unsigned long long)s->ack_observations,
             (unsigned long long)s->latency_untracked, (unsigned long long)s->pings_sent,
-            (unsigned long long)s->pongs_rx);
+            (unsigned long long)s->pongs_rx, (unsigned long long)s->pings_sent_udp,
+            (unsigned long long)s->pongs_rx_udp);
+    fputs(",\n  \"measurement_notes\":{\"input_latency\":\"monotonic send/enqueue to first STATE explicitly acknowledging that sequence; not one-way or render latency\","
+          "\"ack_sequence_skips\":\"sequence gaps between observed acknowledgements; not dropped/unexecuted inputs\","
+          "\"feedback\":\"counter deltas only between two feedback samples within measurement window; excludes unsampled tails\","
+          "\"adaptive\":\"simplified queue control, not prediction-clock synchronization\","
+          "\"input_wait\":\"server-clock wait from arrival at the game to consumption of the acknowledged input, same samples as input_latency; input_latency minus this is outside the server\","
+          "\"input_queue\":\"part of input_wait spent queued past tick opportunities: floor((input_wait_us - tick_late_us) / tick interval) ticks times the tick interval, clamped at 0; same samples as input_wait\","
+          "\"input_align\":\"input_wait minus input_queue: wait for the next tick boundary (under one tick) plus that tick's lateness; same samples as input_wait\","
+          "\"stopped_total\":\"budget burst policy only: ticks with an empty queue where the paddle stopped; other policies count empty ticks as repeated_total\","
+          "\"tick_late\":\"per accepted STATE, how late the server started that tick\","
+          "\"paddle_error\":\"per accepted STATE: |actual paddle y - y from the previous STATE's actual y after applying, for each tick in between, the next input after the previous STATE's acknowledged sequence (prev_ack + 1, + 2, ...; the latest sent input when that one is not sent yet or is older than the ring because the acknowledgement stalled, counted in stale_ack_states; server move rule with default settings)|. Re-anchored every STATE, so a queue that only delays inputs in order does not count; repeats, stops, double moves and drops do\","
+          "\"rtt\":\"udp mode rooms ping over UDP (same path as game data, pongs_rx_udp), otherwise TCP\"}", f);
+    fprintf(f, ",\n  \"input_feedback\":{\"samples\":%llu,\"intervals\":%llu,\"queue_depth_mean\":",
+            (unsigned long long)s->feedback_samples, (unsigned long long)s->feedback_intervals);
+    if (s->feedback_samples)
+        fprintf(f, "%.3f,\"queue_depth_max\":%llu", (double)s->queue_depth_sum / s->feedback_samples,
+                (unsigned long long)s->queue_depth_max);
+    else
+        fputs("null,\"queue_depth_max\":null", f);
+    /* 피드백 구간(직전 피드백 뒤 매 진행)의 큐 길이: 진행 수로 나눈 평균과 최댓값 */
+    fputs(",\"queue_depth_window_mean\":", f);
+    if (s->queue_window_ticks)
+        fprintf(f, "%.3f,\"queue_depth_window_max\":%llu",
+                (double)s->queue_window_sum / s->queue_window_ticks,
+                (unsigned long long)s->queue_window_max);
+    else
+        fputs("null,\"queue_depth_window_max\":null", f);
+    const char *names[] = {"applied_total", "repeated_total", "extra_total",
+                           "late_dropped_total", "overflow_dropped_total", "stopped_total"};
+    const uint64_t values[] = {s->applied_total, s->repeated_total, s->extra_total,
+                              s->late_dropped_total, s->overflow_dropped_total, s->stopped_total};
+    for (unsigned i = 0; i < 6; i++) {
+        fprintf(f, ",\"%s\":", names[i]);
+        if (s->feedback_intervals)
+            fprintf(f, "%llu", (unsigned long long)values[i]);
+        else
+            fputs("null", f);
+    }
+    fputc('}', f);
+    fprintf(f,
+            ",\n  \"paddle_error\":{\"ticks\":%llu,\"states\":%llu,\"nonzero_states\":%llu,"
+            "\"sum_px\":%llu,\"max_px\":%llu,\"stale_ack_states\":%llu}",
+            (unsigned long long)s->paddle_err_ticks, (unsigned long long)s->paddle_err_states,
+            (unsigned long long)s->paddle_err_nonzero, (unsigned long long)s->paddle_err_sum_px,
+            (unsigned long long)s->paddle_err_max_px, (unsigned long long)s->paddle_err_stale_ack);
     hist_field(f, "input_latency_ms", &s->lat);
     hist_field(f, "state_interval_ms", &s->interval);
+    hist_field(f, "input_wait_ms", &s->input_wait);
+    hist_field(f, "input_align_ms", &s->input_align);
+    hist_field(f, "input_queue_ms", &s->input_queue);
+    hist_field(f, "tick_late_ms", &s->tick_late);
     hist_field(f, "rtt_ms", &s->rtt);
     hist_field(f, "input_send_lag_ms", &s->send_lag);
     hist_field(f, "input_send_lag_all_ms", &s->send_lag_all);

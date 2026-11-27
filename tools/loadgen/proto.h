@@ -37,15 +37,39 @@ enum {
 };
 
 #define P_ERR_SERVER_FULL 8
+#define P_ERR_UDP_REQUIRED 10
 #define P_GAME_PONG 1
 #define P_CODE_LEN 6
 
-/* 6.1 Pong GAME_OUT 종류와 STATE 길이(종류 바이트 포함) */
+/* CREATE_ROOM · ROOM_JOINED의 transport (4.1, 4.2절) */
+#define P_TRANSPORT_TCP 0
+#define P_TRANSPORT_UDP 1
+
+/* CREATE_ROOM: u16 game_id, u8 visibility, u8 transport, u8 settings_len, settings */
+#define P_CREATE_FIXED 5
+/* ROOM_JOINED: u32 room_id, u16 game_id, u8 my_slot, u8 max_players, u8 visibility, u8 transport,
+ * code[6], u8 player_mask, u8 settings_len, settings */
+#define P_JOINED_SLOT 6
+#define P_JOINED_TRANSPORT 9
+#define P_JOINED_CODE 10
+#define P_JOINED_SETTINGS_LEN 17
+#define P_JOINED_FIXED 18
+
+/* 6.1 Pong GAME_OUT 종류와 길이(종류 바이트 포함). STATE의 input_wait_us · tick_late_us,
+ * 피드백의 window_ticks · queue_depth_sum · queue_depth_max · stopped_total은 아래 위치(종류 바이트부터 센다) */
 #define PONG_STATE 0x01
 #define PONG_GOAL 0x02
-#define PONG_STATE_LEN 20
-#define PONG_SETTINGS_LEN 25
+#define PONG_STATE_LEN 28
+#define PONG_SETTINGS_LEN 26
+#define PONG_INPUT_FEEDBACK 0x03
+#define PONG_FEEDBACK_LEN 38
 #define PONG_BUNDLE_MAX 4
+#define PONG_STATE_WAIT_AT 20
+#define PONG_STATE_LATE_AT 24
+#define PONG_FB_WINDOW_TICKS_AT 30
+#define PONG_FB_WINDOW_SUM_AT 31
+#define PONG_FB_WINDOW_MAX_AT 33
+#define PONG_FB_STOPPED_AT 34
 
 static inline uint16_t get_u16(const uint8_t *p)
 {

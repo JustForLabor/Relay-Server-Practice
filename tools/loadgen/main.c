@@ -1,11 +1,13 @@
 /* main.c - loadgen: Pong 봇 N개를 한 프로세스 · 한 스레드 epoll로 돌려 지연을 잰다.
  *
  *   loadgen --bots N [--host H] [--port P] [--mode tcp|udp] [--duration S] [--ramp S]
- *           [--warmup S] [--out result.json] [--seed X] [--win-score W]
+ *           [--warmup S] [--out result.json] [--seed X] [--win-score W] [--input-policy 0..4]
  *
  * 시간 구간: 시작 → ramp(접속을 고르게 나눠 엶) → warmup(마지막 짝이 경기에 들어감)
- * → duration(측정 구간). 지연 · 간격 · 개수는 측정 구간 것만 센다. 접속 · 경기 수는 전체. */
+ * → duration(측정 구간). 지연 · 간격 · 개수는 측정 구간 것만 센다. 접속 · 경기 수는 전체.
+ * 종료 코드는 lg.h의 LG_EXIT_*: 3 UDP 묶기 실패 · UDP_REQUIRED 봇 있음, 4 경기 0개. */
 #include <errno.h>
+#include <math.h>
 #include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
@@ -48,14 +50,15 @@ static void on_signal(int sig)
 static void usage(void)
 {
     fprintf(stderr, "usage: loadgen --bots N [--host H] [--port P] [--mode tcp|udp] [--duration S]\n"
-                    "               [--ramp S] [--warmup S] [--out FILE] [--seed X] [--win-score W]\n");
+                    "               [--ramp S] [--warmup S] [--out FILE] [--seed X] [--win-score W]\n"
+                    "               [--input-policy 0..4] (default 0 FIFO)\n");
 }
 
 static int parse_num(const char *s, double lo, double hi, double *out)
 {
     char *end;
     double v = strtod(s, &end);
-    if (*s == '\0' || *end != '\0' || v < lo || v > hi)
+    if (*s == '\0' || *end != '\0' || !isfinite(v) || v < lo || v > hi)
         return -1;
     *out = v;
     return 0;
@@ -73,6 +76,7 @@ static int parse_args(int argc, char **argv, config *c)
     c->out = "result.json";
     c->seed = 1;
     c->win_score = 21;
+    c->input_policy = 0;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i];
         const char *a = i + 1 < argc ? argv[i + 1] : NULL;
@@ -99,6 +103,9 @@ static int parse_args(int argc, char **argv, config *c)
             c->seed = (uint32_t)v;
         } else if (strcmp(k, "--win-score") == 0 && parse_num(a, 1, 21, &v) == 0) {
             c->win_score = (uint8_t)v;
+        } else if (strcmp(k, "--input-policy") == 0 && parse_num(a, 0, 4, &v) == 0 &&
+                   v == (double)(uint8_t)v) {
+            c->input_policy = (uint8_t)v;
         } else {
             return -1;
         }
@@ -240,9 +247,10 @@ int main(int argc, char **argv)
     double cs = g.measuring ? cpu_s(&ru1.ru_stime) - cpu_s(&ru0.ru_stime) : 0.0;
     int rc = report_write(g.cfg.out, window, cu, cs, ru1.ru_maxrss, loops, fired);
     fprintf(stderr,
-            "loadgen: bots=%u ok=%llu fail=%llu matches=%llu states=%llu lat_p50=%.1fms "
+            "loadgen: bots=%u policy=%u ok=%llu fail=%llu matches=%llu states=%llu lat_p50=%.1fms "
             "lat_p99=%.1fms rtt_p50=%.2fms tool_cpu=%.0f%% -> %s\n",
-            g.cfg.bots, (unsigned long long)g.st.conn_ok, (unsigned long long)g.st.conn_fail,
+            g.cfg.bots, (unsigned)g.cfg.input_policy,
+            (unsigned long long)g.st.conn_ok, (unsigned long long)g.st.conn_fail,
             (unsigned long long)g.st.matches_started, (unsigned long long)g.st.states_rx,
             hist_quantile_ms(&g.st.lat, 0.5), hist_quantile_ms(&g.st.lat, 0.99),
             hist_quantile_ms(&g.st.rtt, 0.5), window > 0 ? 100.0 * (cu + cs) / window : 0.0,
@@ -250,5 +258,21 @@ int main(int argc, char **argv)
     free(g.bots);
     timers_free();
     close(g.epfd);
-    return rc;
+    if (rc != 0)
+        return rc;
+    /* 결과 JSON은 남기되 회차는 실패로 알린다(bench.sh가 status로 적는다).
+     * UDP 방을 TCP로 바꿔 쓰지 않으므로 묶기 실패 · UDP_REQUIRED 봇은 경기를 못 한 봇이다. */
+    uint64_t udp_failed = g.st.drop[F_UDP_BIND] + g.st.drop[F_UDP_REQUIRED] +
+                          g.st.fail[F_UDP_BIND] + g.st.fail[F_UDP_REQUIRED];
+    if (udp_failed > 0) {
+        fprintf(stderr, "loadgen: %llu bots failed UDP bind or got UDP_REQUIRED\n",
+                (unsigned long long)udp_failed);
+        return LG_EXIT_UDP_FAILED;
+    }
+    /* 봇 둘이 한 경기다. 짝이 있는데 경기가 하나도 시작되지 않았으면 측정한 것이 없다. */
+    if (g.cfg.bots >= 2 && g.st.matches_started == 0) {
+        fprintf(stderr, "loadgen: no match started\n");
+        return LG_EXIT_NO_MATCH;
+    }
+    return 0;
 }

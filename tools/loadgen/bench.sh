@@ -9,20 +9,23 @@
 # 지연 · 손실이 서버로 갈 때와 돌아올 때 두 번 걸린다(지연 20ms = 왕복 약 40ms).
 #
 # 환경 변수: REPS(기본 3), DUR(측정 초, 기본 60), SC_DUR(selfcheck 측정 초, 기본 20),
-#            OUT(기본 /src/docs/report-data)
+#            OUT(기본 /src/docs/report-data), INPUT_POLICY(0..4, 기본 0; 한 번에 한 정책)
+# 시나리오: selfcheck, s1(규모), s2(손실), s3(지연 흔들림 jitter), all
 set -uo pipefail
 
 if [ ! -f /.dockerenv ]; then
     repo=$(cd "$(dirname "$0")/../.." && { pwd -W 2>/dev/null || pwd; })
     export MSYS_NO_PATHCONV=1
     exec docker run --rm --cap-add NET_ADMIN --ulimit nofile=65536:65536 \
-        -e REPS -e DUR -e SC_DUR -e OUT -v "$repo:/src" -w /src gcc:14 \
+        -e REPS -e DUR -e SC_DUR -e OUT -e INPUT_POLICY -v "$repo:/src" -w /src gcc:14 \
         bash /src/tools/loadgen/bench.sh "$@"
 fi
 
 REPS=${REPS:-3}
 DUR=${DUR:-60}
 OUT=${OUT:-/src/docs/report-data}
+INPUT_POLICY=${INPUT_POLICY:-0}
+case "$INPUT_POLICY" in 0|1|2|3|4) ;; *) echo "INPUT_POLICY must be 0..4" >&2; exit 2 ;; esac
 PORT=7777
 WARMUP=3
 SRV=/tmp/rb/dist/relay-server
@@ -62,14 +65,16 @@ write_env() {
     echo "git_commit: $(git -c safe.directory=/src -C /src rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "git_dirty_files: $(git -c safe.directory=/src -C /src status --porcelain 2>/dev/null | wc -l)"
     echo "nofile_limit: $(ulimit -n)"
+    echo "input_policy: $INPUT_POLICY (0 FIFO, 1 CatchUp, 2 Deadline, 3 BudgetBurst, 4 Adaptive)"
     echo "netem: tc qdisc on lo (both directions pass lo, so delay and loss apply twice per round trip)"
 }
 
-netem() { # netem 지연ms 손실% : 둘 다 0이면 규칙을 지운다
+netem() { # netem 지연ms 손실% [흔들림ms] : 모두 0이면 규칙을 지운다
+    local jit=${3:-0}
     tc qdisc del dev lo root 2>/dev/null
-    if [ "$1" != 0 ] || [ "$2" != 0 ]; then
+    if [ "$1" != 0 ] || [ "$2" != 0 ] || [ "$jit" != 0 ]; then
         # limit: 기본 1000패킷이면 지연 동안 쌓인 패킷이 넘쳐 손실이 더해진다
-        tc qdisc add dev lo root netem delay "${1}ms" loss "${2}%" limit 100000 ||
+        tc qdisc add dev lo root netem delay "${1}ms" "${jit}ms" loss "${2}%" limit 100000 ||
             { log "netem 설정 실패"; return 1; }
     fi
 }
@@ -86,16 +91,18 @@ start_server() { # 폴더
 }
 
 # run_one 시나리오 회차 모드 봇수 지연ms 손실% [추가 loadgen 인자...]
+# 지연 흔들림(jitter)은 환경 변수 JIT(ms, 기본 0)로 준다. 0이 아니면 회차 이름에 _jNN이 붙는다.
 run_one() {
-    local scen=$1 rep=$2 mode=$3 bots=$4 delay=$5 loss=$6
+    local scen=$1 rep=$2 mode=$3 bots=$4 delay=$5 loss=$6 jit=${JIT:-0}
     shift 6
-    local name d ramp status=ok lrc src la0 la1
-    name=$(printf '%s_b%04d_d%02d_l%s_r%d' "$mode" "$bots" "$delay" "$loss" "$rep")
+    local name d ramp status=ok lrc src la0 la1 jtag=""
+    [ "$jit" != 0 ] && jtag=$(printf '_j%02d' "$jit")
+    name=$(printf '%s_p%d_b%04d_d%02d%s_l%s_r%d' "$mode" "$INPUT_POLICY" "$bots" "$delay" "$jtag" "$loss" "$rep")
     d="$OUT/$scen/$name"
     rm -rf "$d" && mkdir -p "$d"
     # 접속을 초당 약 400개로 나눠 연다(SYN 대기열이 넘쳐 재시도 지연이 섞이지 않게)
     ramp=$(( bots / 400 )); [ "$ramp" -lt 2 ] && ramp=2
-    netem "$delay" "$loss" || status=netem_failed
+    netem "$delay" "$loss" "$jit" || status=netem_failed
     if [ "$status" = ok ] && ! start_server "$d"; then
         status=server_start_failed
     fi
@@ -104,7 +111,7 @@ run_one() {
     if [ "$status" = ok ]; then
         log "$scen $name 시작 (측정 ${DUR}s, ramp ${ramp}s, loadavg $la0)"
         timeout $((DUR + ramp + WARMUP + 60)) "$LG" --port $PORT --bots "$bots" --mode "$mode" \
-            --duration "$DUR" --ramp "$ramp" --warmup $WARMUP --seed "$rep" \
+            --duration "$DUR" --ramp "$ramp" --warmup $WARMUP --seed "$rep" --input-policy "$INPUT_POLICY" \
             --out "$d/loadgen.json" "$@" 2>"$d/loadgen.log"
         lrc=$?
         if ! kill -0 $SPID 2>/dev/null; then
@@ -114,12 +121,20 @@ run_one() {
             kill -TERM $SPID; wait $SPID; src=$?
             [ "$src" != 0 ] && status="server_rc$src"
         fi
-        [ "$lrc" != 0 ] && [ "$status" = ok ] && status="loadgen_rc$lrc"
+        # loadgen 종료 코드(lg.h LG_EXIT_*): 3 UDP 묶기 실패 · UDP_REQUIRED 봇 있음, 4 경기 0개.
+        # 결과 JSON은 남지만 측정으로 쓸 수 없는 회차라 ok로 적지 않는다.
+        if [ "$lrc" != 0 ] && [ "$status" = ok ]; then
+            case "$lrc" in
+                3) status=loadgen_udp_failed ;;
+                4) status=loadgen_no_match ;;
+                *) status="loadgen_rc$lrc" ;;
+            esac
+        fi
     fi
     la1=$(cut -d' ' -f1-3 /proc/loadavg)
     netem 0 0
-    printf '{"scenario":"%s","run":"%s","rep":%d,"mode":"%s","bots":%d,"delay_ms":%d,"loss_pct":%s,"duration_s":%d,"ramp_s":%d,"warmup_s":%d,"status":"%s","extra_args":"%s","loadavg_start":"%s","loadavg_end":"%s"}\n' \
-        "$scen" "$name" "$rep" "$mode" "$bots" "$delay" "$loss" "$DUR" "$ramp" "$WARMUP" \
+    printf '{"scenario":"%s","run":"%s","rep":%d,"mode":"%s","bots":%d,"delay_ms":%d,"jitter_ms":%d,"loss_pct":%s,"input_policy":%d,"duration_s":%d,"ramp_s":%d,"warmup_s":%d,"status":"%s","extra_args":"%s","loadavg_start":"%s","loadavg_end":"%s"}\n' \
+        "$scen" "$name" "$rep" "$mode" "$bots" "$delay" "$jit" "$loss" "$INPUT_POLICY" "$DUR" "$ramp" "$WARMUP" \
         "$status" "$*" "$la0" "$la1" >"$d/meta.json"
     log "$scen $name 끝: $status $(tail -1 "$d/loadgen.log" 2>/dev/null)"
     sleep 2
@@ -163,13 +178,25 @@ s2() {
     done
 }
 
+# 지연이 흔들리면 입력 도착 시각이 진행 경계를 넘나든다: 입력 큐 규칙이 드러나는 조건.
+s3() {
+    for rep in $(seq "$REPS"); do
+        for jit in 5 10; do
+            for mode in tcp udp; do
+                JIT=$jit run_one S3 "$rep" $mode 200 20 0
+            done
+        done
+    done
+}
+
 setup
 for what in "$@"; do
     case $what in
     selfcheck) selfcheck ;;
     s1) s1 ;;
     s2) s2 ;;
-    all) selfcheck; s1; s2 ;;
+    s3) s3 ;;
+    all) selfcheck; s1; s2; s3 ;;
     *) log "알 수 없는 시나리오: $what"; exit 2 ;;
     esac
 done

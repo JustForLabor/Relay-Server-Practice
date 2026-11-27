@@ -38,6 +38,12 @@ double hist_quantile_ms(const hist *h, double q)
 
 void hist_write_json(const hist *h, FILE *f)
 {
+    if (h->count == 0) {
+        fprintf(f, "{\"count\":0,\"p50\":null,\"p95\":null,\"p99\":null,\"max\":null,"
+                   "\"mean\":null,\"overflow\":0,\"bin_ms\":%.1f,\"bins\":[]}",
+                (double)HIST_BIN_NS / 1e6);
+        return;
+    }
     fprintf(f,
             "{\"count\":%llu,\"p50\":%.3f,\"p95\":%.3f,\"p99\":%.3f,\"max\":%.3f,\"mean\":%.3f,"
             "\"overflow\":%llu,\"bin_ms\":%.1f,\"bins\":[",

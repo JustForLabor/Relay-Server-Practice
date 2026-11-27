@@ -11,11 +11,19 @@ O ?= ../../build/loadgen
 SRCS := main.c bot.c botio.c timers.c hist.c report.c
 HDRS := lg.h proto.h hist.h
 
-.PHONY: all debug clean
+.PHONY: all debug clean test
 
 all: $(O)/loadgen
 
 debug: $(O)/debug/loadgen
+
+test: $(O)/test_bot
+	$(O)/test_bot
+	python3 -m unittest discover -s . -p 'test_*.py'
+
+$(O)/test_bot: test_bot.c bot.c hist.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(WARN) -g test_bot.c bot.c hist.c -o $@
 
 $(O)/loadgen: $(SRCS) $(HDRS)
 	@mkdir -p $(dir $@)
