@@ -52,18 +52,20 @@ namespace Relay.EditorTools
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = canvasGo.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(800f, 600f);
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.referenceResolution = new Vector2(1280f, 800f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
             // 프로젝트는 Input System 전용(activeInputHandler 1)이라 옛 StandaloneInputModule은 쓸 수 없다.
             new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
 
             var gmGo = new GameObject("GameManager");
-            gmGo.AddComponent<LobbyController>();
+            var lobby = gmGo.AddComponent<LobbyController>();
             var gm = gmGo.AddComponent<GameManager>();
+            var lobbySo = new SerializedObject(lobby);
+            lobbySo.FindProperty("uiRoot").objectReferenceValue = canvasGo.GetComponent<RectTransform>();
+            lobbySo.ApplyModifiedPropertiesWithoutUndo();
             var so = new SerializedObject(gm);
             so.FindProperty("fieldCamera").objectReferenceValue = cam;
-            so.FindProperty("uiRoot").objectReferenceValue = canvasGo.GetComponent<RectTransform>();
             so.ApplyModifiedPropertiesWithoutUndo();
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
@@ -79,8 +81,8 @@ namespace Relay.EditorTools
             PlayerSettings.runInBackground = true;
             PlayerSettings.visibleInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
-            PlayerSettings.defaultScreenWidth = 800;
-            PlayerSettings.defaultScreenHeight = 600;
+            PlayerSettings.defaultScreenWidth = 1280;
+            PlayerSettings.defaultScreenHeight = 800;
             PlayerSettings.resizableWindow = true;
             AssetDatabase.SaveAssets();
             Debug.Log("[SceneBuilder] built " + ScenePath);
@@ -97,8 +99,9 @@ namespace Relay.EditorTools
             GameManager gm = UnityEngine.Object.FindFirstObjectByType<GameManager>();
             if (gm == null)
                 throw new Exception("GameManager component not found in " + ScenePath);
-            if (gm.GetComponent<LobbyController>() == null)
-                problems.Add("LobbyController missing on GameManager object");
+            LobbyController lobby = gm.GetComponent<LobbyController>();
+            if (lobby == null)
+                throw new Exception("LobbyController missing on GameManager object in " + ScenePath);
 
             // 디스크에 저장된 값을 본다: SerializedObject는 씬 파일에서 읽은 직렬화 값을 그대로 보여 준다.
             var so = new SerializedObject(gm);
@@ -116,21 +119,15 @@ namespace Relay.EditorTools
                     checkedCount++;
                 Debug.Log($"[SceneBuilder] {f.Name} = {(p == null ? "missing" : p.intValue.ToString())} (default {expect})");
             }
-            if (checkedCount != 13)
-                problems.Add($"{checkedCount}/13 rule values match");
+            if (checkedCount != 14)
+                problems.Add($"{checkedCount}/14 rule values match");
             if (so.FindProperty("fieldCamera").objectReferenceValue == null)
                 problems.Add("fieldCamera not assigned");
-            if (so.FindProperty("uiRoot").objectReferenceValue == null)
-                problems.Add("uiRoot not assigned");
-            if (so.FindProperty("serverHost").stringValue != "127.0.0.1" || so.FindProperty("serverPort").intValue != 7777)
-                problems.Add("server address is not 127.0.0.1:7777");
-            // "UDP 사용" 토글(protocol.md 7장): 기본은 켬. 끄면 TCP만 쓴다.
-            SerializedProperty useUdp = so.FindProperty("useUdp");
-            if (useUdp == null || useUdp.propertyType != SerializedPropertyType.Boolean)
-                problems.Add("useUdp toggle not serialized");
-            else if (!useUdp.boolValue)
-                problems.Add("useUdp is off, expected on (default)");
-            Debug.Log($"[SceneBuilder] useUdp = {(useUdp == null ? "missing" : useUdp.boolValue.ToString())} (default True)");
+            var lobbySo = new SerializedObject(lobby);
+            if (lobbySo.FindProperty("uiRoot").objectReferenceValue == null)
+                problems.Add("LobbyController.uiRoot not assigned");
+            if (lobbySo.FindProperty("serverHost").stringValue != "127.0.0.1" || lobbySo.FindProperty("serverPort").intValue != 7777)
+                problems.Add("LobbyController server address is not 127.0.0.1:7777");
             if (UnityEngine.Object.FindFirstObjectByType<EventSystem>() == null)
                 problems.Add("EventSystem missing");
             if (UnityEngine.Object.FindFirstObjectByType<Light2D>() == null)
@@ -142,7 +139,7 @@ namespace Relay.EditorTools
 
             if (problems.Count > 0)
                 throw new Exception("[SceneBuilder] verify failed:\n" + string.Join("\n", problems));
-            Debug.Log($"[SceneBuilder] verify OK: GameManager with {checkedCount}/13 default rule values, useUdp on, build scene {ScenePath}");
+            Debug.Log($"[SceneBuilder] verify OK: GameManager with {checkedCount}/13 default rule values, build scene {ScenePath}");
         }
     }
 }

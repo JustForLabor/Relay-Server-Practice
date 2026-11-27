@@ -4,6 +4,7 @@
     "references": [
         "Pong.Game",
         "Pong.Protocol",
+        "Relay.UI",
         "Relay.Lobby",
         "UnityEngine.UI",
         "Unity.InputSystem",
