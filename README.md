@@ -97,10 +97,11 @@ Unity Hub에서 [client-unity](client-unity/)를 Unity 6000.3.10f1로 연다. `A
 
 서버 소켓·epoll·프레이밍·게임 계산은 직접 구현하고, 해시 테이블은 [uthash](https://github.com/troydhanson/uthash) 2.3.0(BSD)을 사용한다. Unity 클라이언트는 Unity·Input System·UGUI·URP를 사용한다. 자체 서버 실행에 유료 게임 서버 서비스 가입은 필요하지 않지만, 실제 배포 기계와 네트워크 비용은 운영 환경에 따른다.
 
+- [보고서](docs/report.md): 쉬운 말로 쓴 구조 설명과 측정 결과
 - [시스템 개요](docs/overview.md)
 - [프로토콜](docs/protocol.md)
 - [설계 결정](docs/adr/)
-- [과거 측정 조건·원자료](docs/report-data/README.md)
+- [측정 원자료](docs/report-data/README.md): 기준 자료는 v6, 실제 인터넷 측정은 cloud
 - [참고 자료와 외부 코드](docs/REFERENCES.md): 글꼴·라이브러리 출처, 입력 정책이 착안한 공개 자료, AI 사용 고지
 
 ## 라이선스
