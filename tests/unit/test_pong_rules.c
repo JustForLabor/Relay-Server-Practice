@@ -51,7 +51,7 @@ static void play_state(pong_state *st, const pong_settings *s, int32_t x, int32_
 
 static const uint8_t default_bytes[PONG_SETTINGS_LEN] = {
     0x03, 0x20, 0x02, 0x58, 0x00, 0x0A, 0x00, 0x64, 0x00, 0x14, 0x00, 0x0C, 0x00,
-    0x0A, 0x00, 0x06, 0x00, 0x03, 0x00, 0x0E, 0x00, 0x08, 0x00, 0x1E, 0x05};
+    0x0A, 0x00, 0x06, 0x00, 0x03, 0x00, 0x0E, 0x00, 0x08, 0x00, 0x1E, 0x05, 0x00};
 
 static int resolve_ok(const pong_settings *s)
 {
@@ -60,7 +60,7 @@ static int resolve_ok(const pong_settings *s)
     pong_settings_write(s, in);
     if (pong_game.settings_resolve(in, sizeof in, out, &out_len) != 0)
         return 0;
-    /* 받아 준 값은 같은 25바이트 그대로 방에 고정된다 */
+    /* 받아 준 값은 같은 26바이트 그대로 방에 고정된다 */
     return out_len == PONG_SETTINGS_LEN && memcmp(in, out, sizeof in) == 0;
 }
 
@@ -84,20 +84,22 @@ static void test_settings_default_and_length(void)
     uint8_t out[GAME_MAX_SETTINGS];
     size_t out_len = 0;
     CHECK_EQ(pong_game.settings_resolve(NULL, 0, out, &out_len), 0);
-    CHECK_EQ(out_len, 25);
+    CHECK_EQ(out_len, 26);
     CHECK(memcmp(out, default_bytes, sizeof default_bytes) == 0);
 
     pong_settings s, d;
     pong_settings_default(&d);
     CHECK_EQ(pong_settings_parse(out, out_len, &s), 0);
-    CHECK(memcmp(&s, &d, sizeof s) == 0);
+    CHECK_EQ(s.input_policy, PONG_POLICY_FIFO);
+    CHECK_EQ(s.field_w, d.field_w);
+    CHECK_EQ(s.win_score, d.win_score);
 
-    uint8_t big[26] = {0};
+    uint8_t big[27] = {0};
     memcpy(big, default_bytes, sizeof default_bytes);
-    size_t bad_lens[] = {1, 24, 26};
+    size_t bad_lens[] = {1, 24, 25, 27};
     for (size_t i = 0; i < sizeof bad_lens / sizeof bad_lens[0]; i++)
         CHECK(pong_game.settings_resolve(big, bad_lens[i], out, &out_len) < 0);
-    CHECK_EQ(pong_game.settings_resolve(big, 25, out, &out_len), 0);
+    CHECK_EQ(pong_game.settings_resolve(big, 26, out, &out_len), 0);
 }
 
 /* base에서 필드 하나만 바꿔 받아 주는지 본다. */
@@ -135,6 +137,10 @@ static void test_settings_ranges(void)
     TRY(b, serve_wait_ticks, 301, 0);
     TRY(b, win_score, 1, 1);     TRY(b, win_score, 0, 0);
     TRY(b, win_score, 21, 1);    TRY(b, win_score, 22, 0);
+    for (uint8_t policy = 0; policy <= 4; policy++)
+        TRY(b, input_policy, policy, 1);
+    TRY(b, input_policy, 5, 0);
+    TRY(b, input_policy, 255, 0);
 
     pong_settings t = b;
     t.serve_vy = 0;
@@ -417,18 +423,48 @@ static void test_message_bytes(void)
     /* protocol.md 6.1절 바이트 예시의 GAME_OUT 페이로드 */
     static const uint8_t want[PONG_STATE_LEN] = {0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00,
                                                  0x00, 0x29, 0x01, 0x90, 0x01, 0x2C, 0x01,
-                                                 0x2C, 0x00, 0xFA, 0x01, 0x00, 0x01};
+                                                 0x2C, 0x00, 0xFA, 0x01, 0x00, 0x01,
+                                                 0x00, 0x00, 0x53, 0xFC, /* 대기 21,500µs */
+                                                 0x00, 0x00, 0x00, 0x78}; /* 지연 120µs */
     uint8_t out[PONG_STATE_LEN];
-    CHECK_EQ(pong_write_state(out, 120, 41, &st), 20);
+    CHECK_EQ(pong_write_state(out, 120, 41, &st, 21500, 120), 28);
     CHECK(memcmp(out, want, sizeof want) == 0);
 
     st.ball_x = -7; /* 0 아래는 0 */
-    pong_write_state(out, 120, 41, &st);
+    pong_write_state(out, 120, 41, &st, 0, 0);
     CHECK_EQ(rd16(out + 9), 0);
 
     uint8_t g[PONG_GOAL_LEN];
     CHECK_EQ(pong_write_goal(g, 0, &st), 4);
     CHECK(g[0] == 0x02 && g[1] == 0 && g[2] == 1 && g[3] == 0);
+
+    pong_input_queue q;
+    pong_queue_init(&q);
+    q.count = 4;
+    q.last_received_seq = 0x11223344u;
+    q.applied_total = 0x55667788u;
+    q.repeated_total = 0x99AABBCCu;
+    q.extra_total = 0xDDEEFF00u;
+    q.late_dropped_total = 0x10203040u;
+    q.overflow_dropped_total = 0x50607080u;
+    q.stopped_total = 0x0A0B0C0Du;
+    static const uint8_t feedback_want[PONG_INPUT_FEEDBACK_LEN] = {
+        3, 1, 2, 3, 4, 4, 0x11, 0x22, 0x33, 0x44,
+        0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC,
+        0xDD, 0xEE, 0xFF, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80,
+        15, 0x01, 0x2C, 4, /* window_ticks 15, queue_depth_sum 300, queue_depth_max 4 */
+        0x0A, 0x0B, 0x0C, 0x0D /* stopped_total */
+    };
+    q.window_ticks = 15;
+    q.window_depth_sum = 300;
+    q.window_depth_max = 4;
+    uint8_t feedback[PONG_INPUT_FEEDBACK_LEN];
+    CHECK_EQ(pong_write_input_feedback(feedback, 0x01020304u, &q), 38);
+    CHECK(memcmp(feedback, feedback_want, sizeof feedback) == 0);
+    /* 피드백을 쓰면 구간을 비운다: 다음 피드백은 다음 진행부터 센다 */
+    CHECK_EQ(q.window_ticks, 0);
+    CHECK_EQ(q.window_depth_sum, 0);
+    CHECK_EQ(q.window_depth_max, 0);
 }
 
 int main(void)

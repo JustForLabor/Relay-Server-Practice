@@ -64,6 +64,7 @@ void pong_settings_default(pong_settings *s)
     s->max_vy = 8;
     s->serve_wait_ticks = 30;
     s->win_score = 5;
+    s->input_policy = PONG_POLICY_FIFO;
 }
 
 int pong_settings_parse(const uint8_t *in, size_t len, pong_settings *out)
@@ -85,6 +86,7 @@ int pong_settings_parse(const uint8_t *in, size_t len, pong_settings *out)
     s.max_vy = get_u16(in + 20);
     s.serve_wait_ticks = get_u16(in + 22);
     s.win_score = in[24];
+    s.input_policy = in[25];
 
     /* 의존 범위는 앞에서 이미 범위를 통과한 필드로만 계산한다(6.1절 표의 "허용 범위"). */
     int ok = in_range(s.field_w, 200, 4000)
@@ -99,7 +101,8 @@ int pong_settings_parse(const uint8_t *in, size_t len, pong_settings *out)
           && in_range(s.serve_vx, 1, s.max_vx)
           && in_range(s.serve_vy, 0, s.max_vy)
           && in_range(s.serve_wait_ticks, 0, 300)
-          && in_range(s.win_score, 1, 21);
+          && in_range(s.win_score, 1, 21)
+          && in_range(s.input_policy, PONG_POLICY_FIFO, PONG_POLICY_ADAPTIVE);
     if (!ok)
         return -1;
     *out = s;
@@ -121,6 +124,7 @@ void pong_settings_write(const pong_settings *s, uint8_t out[PONG_SETTINGS_LEN])
     put_u16(out + 20, s->max_vy);
     put_u16(out + 22, s->serve_wait_ticks);
     out[24] = s->win_score;
+    out[25] = s->input_policy;
 }
 
 int pong_settings_resolve(const uint8_t *in, size_t in_len, uint8_t *out, size_t *out_len)
@@ -130,7 +134,7 @@ int pong_settings_resolve(const uint8_t *in, size_t in_len, uint8_t *out, size_t
         pong_settings_default(&s);
     else if (pong_settings_parse(in, in_len, &s) != 0)
         return -1;
-    /* 방에는 항상 25바이트 전체를 고정한다: ROOM_JOINED로 받은 사람이 기본값을 따로 몰라도 된다. */
+    /* 방에는 항상 26바이트 전체를 고정한다: 기본값도 ROOM_JOINED로 공유한다. */
     pong_settings_write(&s, out);
     *out_len = PONG_SETTINGS_LEN;
     return 0;
@@ -268,10 +272,17 @@ void pong_queue_init(pong_input_queue *q)
     q->count = 0;
     q->last_received_seq = 0;
     q->last_used_seq = 0;
+    q->last_wait_us = 0;
     q->current_axis = PONG_AXIS_STOP;
+    q->applied_total = q->repeated_total = q->extra_total = q->stopped_total = 0;
+    q->late_dropped_total = q->overflow_dropped_total = 0;
+    q->late_standing = q->movement_budget = 0;
+    q->window_ticks = 0;
+    q->window_depth_sum = 0;
+    q->window_depth_max = 0;
 }
 
-int pong_queue_push(pong_input_queue *q, uint32_t seq, uint8_t axis)
+int pong_queue_push(pong_input_queue *q, uint32_t seq, uint8_t axis, uint64_t arrival_us)
 {
     if (seq <= q->last_received_seq)
         return 0;
@@ -280,23 +291,40 @@ int pong_queue_push(pong_input_queue *q, uint32_t seq, uint8_t axis)
         /* 밀린 입력은 오래된 것부터 버린다: 지연을 4진행 안으로 묶는다. */
         q->head = (uint8_t)((q->head + 1) % PONG_QUEUE_MAX);
         q->count--;
+        q->overflow_dropped_total++;
     }
     unsigned idx = (q->head + q->count) % PONG_QUEUE_MAX;
     q->seq[idx] = seq;
     q->axis[idx] = axis;
+    q->arrival_us[idx] = arrival_us;
     q->count++;
     return 1;
 }
 
-uint8_t pong_queue_take(pong_input_queue *q)
+uint8_t pong_queue_take(pong_input_queue *q, uint64_t now_us)
 {
     if (q->count > 0) {
         q->current_axis = q->axis[q->head];
         q->last_used_seq = q->seq[q->head];
+        /* 서버 시계로만 잰 구간(protocol.md 6.1절 input_wait_us). 4,294초를 넘으면 최댓값. */
+        uint64_t arrival = q->arrival_us[q->head];
+        uint64_t wait = now_us > arrival ? now_us - arrival : 0;
+        q->last_wait_us = wait > UINT32_MAX ? UINT32_MAX : (uint32_t)wait;
         q->head = (uint8_t)((q->head + 1) % PONG_QUEUE_MAX);
         q->count--;
+        q->applied_total++;
     }
     return q->current_axis;
+}
+
+void pong_queue_window_add(pong_input_queue *q)
+{
+    if (q->window_ticks < UINT8_MAX)
+        q->window_ticks++;
+    unsigned sum = (unsigned)q->window_depth_sum + q->count;
+    q->window_depth_sum = sum > UINT16_MAX ? UINT16_MAX : (uint16_t)sum;
+    if (q->count > q->window_depth_max)
+        q->window_depth_max = q->count;
 }
 
 /* ---- 메시지 ---- */
@@ -307,7 +335,7 @@ static uint16_t to_u16(int32_t v)
 }
 
 size_t pong_write_state(uint8_t out[PONG_STATE_LEN], uint32_t tick, uint32_t last_input_seq,
-                        const pong_state *st)
+                        const pong_state *st, uint32_t input_wait_us, uint32_t tick_late_us)
 {
     out[0] = PONG_OUT_STATE;
     put_u32(out + 1, tick);
@@ -319,6 +347,8 @@ size_t pong_write_state(uint8_t out[PONG_STATE_LEN], uint32_t tick, uint32_t las
     out[17] = st->score[0];
     out[18] = st->score[1];
     out[19] = st->phase;
+    put_u32(out + 20, input_wait_us);
+    put_u32(out + 24, tick_late_us);
     return PONG_STATE_LEN;
 }
 
@@ -329,6 +359,29 @@ size_t pong_write_goal(uint8_t out[PONG_GOAL_LEN], uint8_t scorer_slot, const po
     out[2] = st->score[0];
     out[3] = st->score[1];
     return PONG_GOAL_LEN;
+}
+
+size_t pong_write_input_feedback(uint8_t out[PONG_INPUT_FEEDBACK_LEN], uint32_t tick,
+                                  pong_input_queue *q)
+{
+    out[0] = PONG_OUT_INPUT_FEEDBACK;
+    put_u32(out + 1, tick);
+    out[5] = q->count;
+    put_u32(out + 6, q->last_received_seq);
+    put_u32(out + 10, q->applied_total);
+    put_u32(out + 14, q->repeated_total);
+    put_u32(out + 18, q->extra_total);
+    put_u32(out + 22, q->late_dropped_total);
+    put_u32(out + 26, q->overflow_dropped_total);
+    out[30] = q->window_ticks;
+    put_u16(out + 31, q->window_depth_sum);
+    out[33] = q->window_depth_max;
+    put_u32(out + 34, q->stopped_total);
+    /* 다음 피드백 구간은 다음 진행부터 센다(6.1절 "지연 분해용 값"). */
+    q->window_ticks = 0;
+    q->window_depth_sum = 0;
+    q->window_depth_max = 0;
+    return PONG_INPUT_FEEDBACK_LEN;
 }
 
 /* ---- game_def ---- */
@@ -387,11 +440,66 @@ static int pong_on_input(void *match, int slot, const uint8_t *data, size_t len)
         if (items[i * PONG_INPUT_LEN + 4] > PONG_AXIS_DOWN)
             return -1;
     }
+    /* 도착 시각: 게임 모듈이 받은 때(protocol.md 6.1절 input_wait_us의 시작점). 묶음은 한 번에 왔다. */
+    uint64_t arrival_us = m->host->now_us(m->host->ctx);
     for (size_t i = 0; i < n; i++) {
         const uint8_t *it = items + i * PONG_INPUT_LEN;
-        pong_queue_push(&m->queue[slot], get_u32(it), it[4]);
+        pong_input_queue *q = &m->queue[slot];
+        uint32_t seq = get_u32(it);
+        /* Bundled retransmissions are duplicates, not late inputs. */
+        if (seq <= q->last_received_seq)
+            continue;
+        pong_queue_push(q, seq, it[4], arrival_us);
     }
     return 0;
+}
+
+/* Per-player paddle work only. Ball and timers are advanced by pong_step once. */
+static uint8_t policy_axis(pong_match *m, int slot, uint64_t now_us)
+{
+    pong_input_queue *q = &m->queue[slot];
+    uint8_t policy = m->settings.input_policy;
+    if (policy == PONG_POLICY_DEADLINE) {
+        /* 늦은 입력 = 이번 진행에 쓰고도 1개를 넘게 남을 입력, 또는 1개 남은 상태가 15진행 이어질 때의
+         * 가장 오래된 입력. 오래된 것부터 버린다(protocol.md 6.1절). 번호가 아니라 큐 길이로 보므로,
+         * 진행 경계 근처에서 흔들려 1진행 늦게 온 입력은 그대로 쓰고 한 번 늦었다고 계속 버리지 않는다. */
+        unsigned keep = PONG_LATE_BACKLOG_MAX + 1; /* 이번에 쓸 1개 + 남겨 둘 수 있는 것 */
+        if (q->count >= keep) {
+            if (++q->late_standing >= PONG_LATE_STANDING_TICKS) {
+                keep--;
+                q->late_standing = 0;
+            }
+        } else {
+            q->late_standing = 0;
+        }
+        while (q->count > keep) {
+            q->head = (uint8_t)((q->head + 1) % PONG_QUEUE_MAX);
+            q->count--;
+            q->late_dropped_total++;
+        }
+    }
+    unsigned take = q->count ? 1 : 0;
+    if (policy == PONG_POLICY_CATCHUP && q->count >= 2)
+        take = 2;
+    if (policy == PONG_POLICY_BUDGET_BURST) {
+        if (q->movement_budget < PONG_QUEUE_MAX)
+            q->movement_budget++;
+        take = q->count < q->movement_budget ? q->count : q->movement_budget;
+        q->movement_budget = (uint8_t)(q->movement_budget - take);
+    }
+    uint8_t axis = policy == PONG_POLICY_BUDGET_BURST ? PONG_AXIS_STOP : q->current_axis;
+    if (!take && policy != PONG_POLICY_BUDGET_BURST)
+        q->repeated_total++;
+    else if (!take)
+        q->stopped_total++; /* 예산 정책은 큐가 비면 멈춘다 */
+    for (unsigned i = 0; i < take; i++) {
+        axis = pong_queue_take(q, now_us);
+        if (i + 1 < take)
+            move_paddle(&m->state.paddle_y[slot], axis, &m->settings);
+    }
+    if (take > 1)
+        q->extra_total += take - 1;
+    return axis;
 }
 
 static void pong_on_tick(void *match, uint32_t tick)
@@ -401,14 +509,13 @@ static void pong_on_tick(void *match, uint32_t tick)
         return;
     const game_host *h = m->host;
 
-    /* 따라잡기: 큐에 2개 이상 밀려 있으면 오래된 것 하나를 패들 이동에만 먼저 쓴다.
-     * 한 번 늦게 온 입력 때문에 큐가 찬 채 굳어 지연이 경기 끝까지 남는 것을 막는다. */
-    for (int slot = 0; slot < 2; slot++) {
-        if (m->queue[slot].count >= 2)
-            move_paddle(&m->state.paddle_y[slot], pong_queue_take(&m->queue[slot]), &m->settings);
-    }
-    uint8_t a0 = pong_queue_take(&m->queue[0]);
-    uint8_t a1 = pong_queue_take(&m->queue[1]);
+    /* 소비 시각은 진행마다 한 번 잰다: 한 진행에 여러 개를 쓰는 정책도 같은 시각에 소비한 것이다. */
+    uint64_t now_us = h->now_us(h->ctx);
+    uint32_t late_us = h->tick_late_us(h->ctx);
+    uint8_t a0 = policy_axis(m, 0, now_us);
+    uint8_t a1 = policy_axis(m, 1, now_us);
+    pong_queue_window_add(&m->queue[0]);
+    pong_queue_window_add(&m->queue[1]);
     int scorer = pong_step(&m->state, &m->settings, a0, a1);
 
     if (scorer >= 0) {
@@ -420,8 +527,18 @@ static void pong_on_tick(void *match, uint32_t tick)
     /* 플레이어마다 자기 입력 번호가 달라서 broadcast 대신 한 명씩 보낸다. */
     for (int slot = 0; slot < 2; slot++) {
         uint8_t buf[PONG_STATE_LEN];
-        size_t n = pong_write_state(buf, tick, m->queue[slot].last_used_seq, &m->state);
+        const pong_input_queue *q = &m->queue[slot];
+        size_t n = pong_write_state(buf, tick, q->last_used_seq, &m->state, q->last_wait_us,
+                                    late_us);
         h->send(h->ctx, slot, buf, n, GAME_SEND_UNRELIABLE);
+    }
+
+    if (tick % 15 == 0) {
+        for (int slot = 0; slot < 2; slot++) {
+            uint8_t feedback[PONG_INPUT_FEEDBACK_LEN];
+            size_t n = pong_write_input_feedback(feedback, tick, &m->queue[slot]);
+            h->send(h->ctx, slot, feedback, n, GAME_SEND_RELIABLE);
+        }
     }
 
     if (scorer >= 0 && m->state.score[scorer] >= m->settings.win_score) {
