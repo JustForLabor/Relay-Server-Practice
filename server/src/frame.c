@@ -6,8 +6,9 @@
 #include "game_api.h"
 #include "wire.h"
 
-/* CREATE_ROOM 고정 부분: game_id(2) + visibility(1) + settings_len(1). */
-#define CREATE_ROOM_FIXED 4
+/* CREATE_ROOM 고정 부분: game_id(2) + visibility(1) + transport(1) + settings_len(1). */
+#define CREATE_ROOM_FIXED 5
+#define CREATE_ROOM_SETTINGS_LEN_AT 4
 
 void frame_reader_init(frame_reader *r)
 {
@@ -22,8 +23,8 @@ void frame_reader_init(frame_reader *r)
 static int payload_limits(uint8_t type, uint16_t *min, uint16_t *max)
 {
     switch (type) {
-    case MSG_LIST_ROOMS:
-    case MSG_QUICK_JOIN: *min = *max = 2; return 1;
+    case MSG_LIST_ROOMS: *min = *max = 2; return 1;
+    case MSG_QUICK_JOIN: *min = *max = 3; return 1;
     case MSG_CREATE_ROOM:
         *min = CREATE_ROOM_FIXED;
         *max = CREATE_ROOM_FIXED + GAME_MAX_SETTINGS;
@@ -59,7 +60,7 @@ const char *frame_check_header(const uint8_t header[FRAME_HEADER_LEN])
 
 const char *frame_check_payload(uint8_t type, const uint8_t *payload, uint16_t len)
 {
-    if (type == MSG_CREATE_ROOM && len != CREATE_ROOM_FIXED + payload[3])
+    if (type == MSG_CREATE_ROOM && len != CREATE_ROOM_FIXED + payload[CREATE_ROOM_SETTINGS_LEN_AT])
         return "create_room length does not match settings_len";
     return NULL;
 }

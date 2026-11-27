@@ -42,7 +42,7 @@ typedef struct conn {
     struct conn *flush_prev, *flush_next;
     bool in_flush;
     struct conn *close_next; /* 종료 표시된 연결 목록 */
-    UT_hash_handle hh_token; /* udp_token → 연결. 연결이 정리될 때 함께 빠진다(7장 5번) */
+    UT_hash_handle hh_token; /* udp_token → 연결. 연결이 정리될 때 함께 빠진다(7장 4번) */
 } conn;
 
 /* max_fds 크기의 fd → 연결 표를 만든다. 실패하면 -1. */

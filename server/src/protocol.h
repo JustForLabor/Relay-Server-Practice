@@ -48,6 +48,7 @@ enum {
     ERR_BAD_GAME_INPUT = 7,
     ERR_SERVER_FULL = 8,
     ERR_BAD_SETTINGS = 9,
+    ERR_UDP_REQUIRED = 10,
 };
 
 /* MATCH_END reason */
@@ -55,6 +56,9 @@ enum { MATCH_END_BY_GAME = 0, MATCH_END_TOO_FEW = 1 };
 
 #define ROOM_VISIBILITY_PUBLIC 0
 #define ROOM_VISIBILITY_PRIVATE 1
+/* 방의 게임 데이터 전송 방식(protocol.md 4.2절 아래 설명, 7장). 방을 만들 때 정해 고정한다. */
+#define ROOM_TRANSPORT_TCP 0
+#define ROOM_TRANSPORT_UDP 1
 #define ROOM_CODE_LEN 6
 #define ROOM_LIST_MAX 32
 #define CODE_TRIES_MAX 5

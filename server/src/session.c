@@ -4,7 +4,6 @@
 #include "match.h"
 #include "msg.h"
 #include "room.h"
-#include "tick.h"
 #include "wire.h"
 
 session_state session_state_of(const conn *c)
@@ -31,6 +30,7 @@ static const char *error_text(int code)
     case ERR_BAD_GAME_INPUT: return "bad game input";
     case ERR_SERVER_FULL: return "server full";
     case ERR_BAD_SETTINGS: return "bad settings";
+    case ERR_UDP_REQUIRED: return "udp required";
     default: return "error";
     }
 }
@@ -53,15 +53,23 @@ static void handle_lobby_msg(conn *c, const frame *f)
         reply_error(c, room_send_list(c, wire_get_u16(p)));
         break;
     case MSG_CREATE_ROOM:
-        /* visibility는 0 · 1뿐이다. 다른 값은 길이 위반처럼 형식이 깨진 메시지로 보고 끊는다. */
+        /* visibility · transport는 0 · 1뿐이다. 다른 값은 길이 위반처럼 형식이 깨진 메시지로 보고 끊는다. */
         if (p[2] > ROOM_VISIBILITY_PRIVATE) {
             conn_kill(c, "bad visibility");
             return;
         }
-        reply_error(c, room_create(c, wire_get_u16(p), p[2], p + 4, p[3]));
+        if (p[3] > ROOM_TRANSPORT_UDP) {
+            conn_kill(c, "bad transport");
+            return;
+        }
+        reply_error(c, room_create(c, wire_get_u16(p), p[2], p[3], p + 5, p[4]));
         break;
     case MSG_QUICK_JOIN:
-        reply_error(c, room_quick_join(c, wire_get_u16(p)));
+        if (p[2] > ROOM_TRANSPORT_UDP) {
+            conn_kill(c, "bad transport");
+            return;
+        }
+        reply_error(c, room_quick_join(c, wire_get_u16(p), p[2]));
         break;
     case MSG_JOIN_ROOM:
         reply_error(c, room_join_by_id(c, wire_get_u32(p)));
@@ -78,12 +86,9 @@ void session_handle(conn *c, const frame *f)
 {
     session_state st = session_state_of(c);
     switch (f->type) {
-    case MSG_PING: {
-        /* 서버 시각은 단조 시계의 ms 하위 32비트. 클라이언트는 차이만 쓰므로 기준점은 상관없다. */
-        uint32_t server_ms = (uint32_t)(tick_now_ns() / NS_PER_MS);
-        msg_pong(c, wire_get_u32(f->payload), server_ms);
+    case MSG_PING:
+        msg_pong(c, wire_get_u32(f->payload));
         return;
-    }
     case MSG_LIST_ROOMS:
     case MSG_CREATE_ROOM:
     case MSG_QUICK_JOIN:
@@ -109,8 +114,11 @@ void session_handle(conn *c, const frame *f)
         return;
     case MSG_GAME_IN:
         /* 대기 중에는 경기 끝과 입력이 엇갈려 도착할 수 있어 조용히 버린다(5.1절).
-         * 로비에서 보낸 입력은 방이 없으니 상태 오류로 답한다. */
+         * 로비에서 보낸 입력은 방이 없으니 상태 오류로 답한다.
+         * UDP 방의 입력은 UDP로만 받으므로 TCP로 온 것은 조용히 버린다(7장 표). */
         if (st == SESSION_PLAYING) {
+            if (c->room->transport != ROOM_TRANSPORT_TCP)
+                return;
             int rc = match_input(c->room, c, f->payload, f->len);
             if (rc == MATCH_INPUT_TOO_LONG) /* 5.4절: 그 종류의 허용 길이와 다르면 ERROR 없이 끊는다 */
                 conn_kill(c, "game_in longer than game limit");
@@ -129,8 +137,9 @@ void session_handle(conn *c, const frame *f)
 
 void session_udp_game_in(conn *c, const uint8_t *data, size_t len)
 {
-    /* protocol.md 7장 4번: TCP와 같은 상태 규칙이지만, UDP는 출처를 믿을 수 없으므로 어긋난 입력에
-     * 답하거나 연결을 끊지 않고 버리기만 한다. 로비에서 온 입력도 BAD_STATE로 답하지 않는다. */
-    if (session_state_of(c) == SESSION_PLAYING)
+    /* protocol.md 7장 3번: TCP와 같은 상태 규칙이지만, UDP는 출처를 믿을 수 없으므로 어긋난 입력에
+     * 답하거나 연결을 끊지 않고 버리기만 한다. 로비에서 온 입력도 BAD_STATE로 답하지 않는다.
+     * TCP 방의 입력은 TCP로만 받으므로 UDP로 온 것은 버린다(7장 표). */
+    if (session_state_of(c) == SESSION_PLAYING && c->room->transport == ROOM_TRANSPORT_UDP)
         (void)match_input(c->room, c, data, len);
 }

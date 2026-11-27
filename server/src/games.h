@@ -1,5 +1,5 @@
-/* games.h - 등록된 게임 목록 (overview.md 6.1 games, protocol.md 1장 표).
- * 새 게임을 붙일 때 코어에서 고치는 곳은 games.c의 목록 한 줄뿐이다. */
+/* games.h - 등록된 게임 목록 조회 (overview.md 6.1 games, protocol.md 1장 표).
+ * 새 게임을 붙일 때 코어는 고치지 않는다. 목록은 games/registry.c에 한 줄을 더한다. */
 #ifndef GAMES_H
 #define GAMES_H
 

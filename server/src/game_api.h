@@ -26,8 +26,8 @@
 /* broadcast에서 아무도 빼지 않을 때. */
 #define GAME_SLOT_NONE (-1)
 
-/* 보내기 방식. 1차는 둘 다 TCP로 나가고, 2차에서 UNRELIABLE만 UDP로 바뀐다.
- * 게임은 메시지의 성격만 고르고 실제 전송 계층은 모른다. */
+/* 보내기 방식. 어느 길로 나갈지는 방의 전송 방식(protocol.md 7장)이 정한다: UDP 방이면
+ * UNRELIABLE만 UDP, 나머지는 모두 TCP다. 게임은 메시지의 성격만 고르고 실제 전송 계층은 모른다. */
 enum game_send_mode {
     GAME_SEND_RELIABLE = 0,   /* 반드시 도착해야 함: 득점, 경기 결과, Relay 데이터 */
     GAME_SEND_UNRELIABLE = 1, /* 최신 것만 중요함: 매 진행의 상태 */
@@ -51,6 +51,14 @@ typedef struct game_host {
      * match_destroy를 부른다. 방은 남아 다시 하기를 기다리고, 모두 동의하면 match_create로
      * 새 경기를 만든다(protocol.md 5.5절). 같은 경기에서 두 번 불러도 한 번만 처리한다. */
     void (*match_over)(void *ctx);
+
+    /* 서버 단조 시계(µs). 시작점은 정해지지 않았고 차이만 의미가 있다. 게임 모듈은 자기 시계가 없어
+     * 시간을 재야 하면 이것만 쓴다(예: Pong input_wait_us, protocol.md 6.1절). */
+    uint64_t (*now_us)(void *ctx);
+
+    /* 지금 on_tick이 예정 시각보다 늦게 불린 µs(u32 최댓값에서 멈춤). on_tick 안에서만 뜻이 있고
+     * 다른 콜백에서는 0이다. */
+    uint32_t (*tick_late_us)(void *ctx);
 } game_host;
 
 /* 게임 하나의 정의. 게임 모듈은 이 구조체 하나를 const로 내놓는다. */
@@ -91,5 +99,10 @@ typedef struct game_def {
     /* 진행 한 번. tick은 MATCH_START의 start_tick부터 1씩 늘어난다. tick_hz가 0이면 NULL. */
     void (*on_tick)(void *match, uint32_t tick);
 } game_def;
+
+/* 등록 목록. 게임 쪽(games/registry.c)이 내놓고, 코어는 구체 게임을 이 목록으로만 안다.
+ * 순서가 WELCOME에 실리는 순서다. 새 게임은 registry.c에 한 줄을 더하고 코어는 고치지 않는다. */
+extern const game_def *const game_registry[];
+extern const size_t game_registry_count;
 
 #endif /* GAME_API_H */

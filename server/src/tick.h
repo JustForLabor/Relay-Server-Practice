@@ -44,4 +44,8 @@ void tick_clock_drop_backlog(tick_clock *t, uint64_t now);
 /* deadline까지 남은 ms를 올림해서 돌려준다(epoll_wait 타임아웃). 이미 지났으면 0. */
 int tick_ms_until(uint64_t deadline, uint64_t now);
 
+/* 진행이 예정 시각(deadline)보다 늦게 시작한 µs(내림). 이르면 0, u32 최댓값에서 멈춘다
+ * (protocol.md 6.1절 tick_late_us). */
+uint32_t tick_late_us(uint64_t deadline, uint64_t now);
+
 #endif /* TICK_H */

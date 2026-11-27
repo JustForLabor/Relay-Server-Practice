@@ -21,6 +21,7 @@ typedef struct room {
     const game_def *game;
     size_t game_index; /* games_at 순서. 게임별 공개 목록을 고른다 */
     uint8_t visibility;
+    uint8_t transport;        /* ROOM_TRANSPORT_*. 만들 때 정하고 바꾸지 않는다(protocol.md 7장) */
     char code[ROOM_CODE_LEN]; /* 비공개 방만 */
     uint8_t settings[GAME_MAX_SETTINGS];
     size_t settings_len;
@@ -35,10 +36,13 @@ typedef struct room {
     uint8_t votes;      /* REMATCH에 동의한 slot 비트 */
     uint32_t next_tick; /* 다음 on_tick에 넘길 번호 */
     tick_clock clock;
+    uint32_t tick_late_us; /* 지금 부르는 on_tick의 지연(host tick_late_us). on_tick 밖에서는 0 */
 
-    /* 게임별 공개 대기 목록(LIST_ROOMS · QUICK_JOIN). 목록에 나올 수 있게 된 순서로 이어 붙여서
-     * 머리가 "가장 오래 기다린 방"이 된다. 전체 방을 훑거나 정렬하지 않아도 된다. */
+    /* 게임 · 전송 방식별 공개 대기 목록(LIST_ROOMS · QUICK_JOIN). 목록에 나올 수 있게 된 순서로
+     * 이어 붙여서 머리가 "가장 오래 기다린 방"이 된다. 전체 방을 훑거나 정렬하지 않아도 된다.
+     * list_seq는 목록에 들어간 순서 번호: LIST_ROOMS가 두 전송 방식의 목록을 이 순서로 섞는다. */
     bool listed;
+    uint64_t list_seq;
     struct room *list_prev, *list_next;
 
     UT_hash_handle hh;      /* id → 방 */
@@ -52,10 +56,11 @@ int rooms_init(void);
 void rooms_shutdown(void);
 
 /* 아래 함수는 성공하면 0, 아니면 protocol.md 5.4절 오류 코드를 돌려준다.
- * 오류 응답은 호출한 쪽(session)이 보낸다. c는 로비 상태여야 한다. */
-int room_create(conn *c, uint16_t game_id, uint8_t visibility, const uint8_t *settings,
-                size_t settings_len);
-int room_quick_join(conn *c, uint16_t game_id);
+ * 오류 응답은 호출한 쪽(session)이 보낸다. c는 로비 상태여야 한다.
+ * visibility · transport는 session이 0 · 1인지 이미 검사했다. */
+int room_create(conn *c, uint16_t game_id, uint8_t visibility, uint8_t transport,
+                const uint8_t *settings, size_t settings_len);
+int room_quick_join(conn *c, uint16_t game_id, uint8_t transport);
 int room_join_by_id(conn *c, uint32_t room_id);
 int room_join_by_code(conn *c, const uint8_t code[ROOM_CODE_LEN]);
 

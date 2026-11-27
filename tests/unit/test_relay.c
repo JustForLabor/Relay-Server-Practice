@@ -3,7 +3,7 @@
  * 받은 바이트를 기록한다. 3명 방에서 slot 1이 보낸 것이 slot 0 · 2에만 from_slot과 함께 가야 한다. */
 #include <string.h>
 
-#include "games/relay.h"
+#include "../../server/src/games/relay.h"
 #include "unit_check.h"
 
 typedef struct inbox {
@@ -18,6 +18,7 @@ typedef struct fake_host {
     inbox box[GAME_MAX_SLOTS];
     int over_calls;
     int bad_len;
+    int clock_calls; /* Relay는 시계를 쓰지 않는다 */
 } fake_host;
 
 static void deliver(fake_host *h, int slot, const uint8_t *data, size_t len, int mode)
@@ -56,6 +57,18 @@ static void fake_over(void *ctx)
     ((fake_host *)ctx)->over_calls++;
 }
 
+static uint64_t fake_now_us(void *ctx)
+{
+    ((fake_host *)ctx)->clock_calls++;
+    return 0;
+}
+
+static uint32_t fake_tick_late_us(void *ctx)
+{
+    ((fake_host *)ctx)->clock_calls++;
+    return 0;
+}
+
 static void test_definition(void)
 {
     CHECK_EQ(relay_game.id, 2);
@@ -75,7 +88,7 @@ static void test_three_players(void)
     fake_host fh;
     memset(&fh, 0, sizeof fh);
     fh.present[0] = fh.present[1] = fh.present[2] = 1;
-    game_host host = {&fh, fake_send, fake_broadcast, fake_over};
+    game_host host = {&fh, fake_send, fake_broadcast, fake_over, fake_now_us, fake_tick_late_us};
     uint8_t slots[GAME_MAX_SLOTS] = {1, 1, 1, 0, 0, 0, 0, 0};
     void *m = relay_game.match_create(&host, slots, NULL, 0);
     CHECK(m != NULL);
@@ -114,6 +127,7 @@ static void test_three_players(void)
 
     CHECK_EQ(fh.over_calls, 0); /* Relay는 스스로 경기를 끝내지 않는다 */
     CHECK_EQ(fh.bad_len, 0);
+    CHECK_EQ(fh.clock_calls, 0);
     relay_game.match_destroy(m);
 }
 

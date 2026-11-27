@@ -115,7 +115,10 @@ void match_tick(room *r, uint64_t now)
 {
     int steps = 0;
     while (r->match != NULL && steps < TICK_MAX_CATCHUP && tick_clock_deadline(&r->clock) <= now) {
+        /* 실제로 부르는 순간의 시각으로 잰다: 같은 바퀴에서 몰아 하는 진행일수록 더 늦다. */
+        r->tick_late_us = tick_late_us(tick_clock_deadline(&r->clock), tick_now_ns());
         r->game->on_tick(r->match, r->next_tick);
+        r->tick_late_us = 0;
         r->next_tick++;
         tick_clock_advance(&r->clock);
         steps++;

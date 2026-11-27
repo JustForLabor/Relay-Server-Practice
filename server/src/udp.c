@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 
 #include "frame.h"
+#include "msg.h"
 #include "session.h"
 #include "stats.h"
 #include "wire.h"
@@ -40,18 +41,15 @@ static void send_to(const struct sockaddr_in *to, const uint8_t *buf, size_t n)
     }
 }
 
-bool udp_send_frame(conn *c, uint8_t type, const uint8_t *payload, size_t len)
+void udp_send_frame(conn *c, uint8_t type, const uint8_t *payload, size_t len)
 {
-    if (g_fd == -1 || !c->udp_bound)
-        return false;
-    if (c->closing) /* TCP 쪽과 같이, 끊기로 한 연결에는 더 보내지 않는다 */
-        return true;
+    if (g_fd == -1 || !c->udp_bound || c->closing) /* 끊기로 한 연결에는 TCP 쪽과 같이 보내지 않는다 */
+        return;
     uint8_t buf[FRAME_HEADER_LEN + FRAME_MAX_PAYLOAD];
     frame_put_header(buf, type, (uint16_t)len);
     if (len > 0)
         memcpy(buf + FRAME_HEADER_LEN, payload, len);
     send_to(&c->udp_addr, buf, FRAME_HEADER_LEN + len);
-    return true;
 }
 
 static bool same_addr(const struct sockaddr_in *a, const struct sockaddr_in *b)
@@ -83,11 +81,21 @@ static void handle_datagram(const uint8_t *d, size_t n, const struct sockaddr_in
         return;
     case MSG_GAME_IN:
         /* 길이 범위(1–500)는 TCP와 같은 헤더 검사로 본다. 묶인 주소가 아닌 곳에서 온 입력은
-         * 토큰을 엿본 제삼자일 수 있어 받지 않는다(7장 4번). */
+         * 토큰을 엿본 제삼자일 수 있어 받지 않는다(7장 표: 묶인 주소에서 UDP로 온 것만). */
         if (frame_check_header(h) != NULL || !c->udp_bound || !same_addr(&c->udp_addr, from))
             return;
         session_udp_game_in(c, h + FRAME_HEADER_LEN, len);
         return;
+    case MSG_PING: {
+        /* 7장 "UDP PING": 상태와 상관없이, 묶인 주소에서 온 것에만 묶인 주소로 UDP PONG을 답한다.
+         * 묶이지 않았거나 다른 주소면 토큰을 엿본 제삼자일 수 있어 조용히 버린다. */
+        if (frame_check_header(h) != NULL || !c->udp_bound || !same_addr(&c->udp_addr, from))
+            return;
+        uint8_t pong[MSG_PONG_LEN];
+        msg_pong_payload(pong, wire_get_u32(h + FRAME_HEADER_LEN));
+        udp_send_frame(c, MSG_PONG, pong, sizeof pong);
+        return;
+    }
     default:
         return; /* 로비 · 방 메시지는 TCP로만 받는다 */
     }

@@ -52,7 +52,7 @@ frame_status frame_reader_next(frame_reader *r, frame *out);
  * 버전, 정의된 클라이언트 → 서버 type인지, len 512 이하, 그 type의 허용 길이 범위. */
 const char *frame_check_header(const uint8_t header[FRAME_HEADER_LEN]);
 
-/* 페이로드가 있어야 알 수 있는 길이 검사(CREATE_ROOM의 4 + settings_len). */
+/* 페이로드가 있어야 알 수 있는 길이 검사(CREATE_ROOM의 5 + settings_len). */
 const char *frame_check_payload(uint8_t type, const uint8_t *payload, uint16_t len);
 
 /* 헤더 4바이트를 쓴다. */

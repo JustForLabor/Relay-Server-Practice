@@ -45,15 +45,15 @@ static void build_stream(void)
     for (int i = 0; i < GAME_MAX_PAYLOAD; i++)
         p[i] = (uint8_t)(i * 7 + 3);
     add_frame(0x10, 2, p);
-    uint8_t create[4 + GAME_MAX_SETTINGS];
+    uint8_t create[5 + GAME_MAX_SETTINGS];
     memcpy(create, p, sizeof create);
-    create[3] = 25;
-    add_frame(0x11, 4 + 25, create);
-    create[3] = 0;
-    add_frame(0x11, 4, create);
-    create[3] = GAME_MAX_SETTINGS;
-    add_frame(0x11, 4 + GAME_MAX_SETTINGS, create);
-    add_frame(0x12, 2, p);
+    create[4] = 26;
+    add_frame(0x11, 5 + 26, create);
+    create[4] = 0;
+    add_frame(0x11, 5, create);
+    create[4] = GAME_MAX_SETTINGS;
+    add_frame(0x11, 5 + GAME_MAX_SETTINGS, create);
+    add_frame(0x12, 3, p);
     add_frame(0x13, 4, p);
     add_frame(0x14, 6, p);
     add_frame(0x15, 0, p);
@@ -157,18 +157,19 @@ static void test_rejects(void)
 
     /* 고정 길이 메시지의 길이가 다름(헤더만으로 판단) */
     uint8_t wrong_len[][4] = {
-        {1, 0x10, 0, 3}, {1, 0x10, 0, 1}, {1, 0x12, 0, 0}, {1, 0x13, 0, 5},
-        {1, 0x14, 0, 5}, {1, 0x15, 0, 1}, {1, 0x16, 0, 0}, {1, 0x17, 0, 4},
+        {1, 0x10, 0, 3}, {1, 0x10, 0, 1}, {1, 0x12, 0, 0}, {1, 0x12, 0, 2}, /* QUICK_JOIN은 3 */
+        {1, 0x12, 0, 4}, {1, 0x13, 0, 5}, {1, 0x14, 0, 5}, {1, 0x15, 0, 1},
+        {1, 0x16, 0, 0}, {1, 0x17, 0, 4},
         {1, 0x40, 0, 0}, {1, 0x40, 0x01, 0xF5}, /* GAME_IN 501 */
-        {1, 0x11, 0, 3}, {1, 0x11, 0, 69},      /* CREATE_ROOM 4–68 밖 */
+        {1, 0x11, 0, 4}, {1, 0x11, 0, 70},      /* CREATE_ROOM 5–69 밖 */
     };
     for (size_t i = 0; i < sizeof wrong_len / sizeof wrong_len[0]; i++)
         expect_bad(wrong_len[i], 4);
 
-    /* CREATE_ROOM: len이 4 + settings_len과 다르면 페이로드가 온 뒤 거부한다. */
-    uint8_t create[4 + 7] = {1, 0x11, 0, 7, 0, 1, 0, 2, 9, 9, 9};
+    /* CREATE_ROOM: len이 5 + settings_len과 다르면 페이로드가 온 뒤 거부한다. */
+    uint8_t create[4 + 8] = {1, 0x11, 0, 8, 0, 1, 0, 0, 2, 9, 9, 9};
     expect_bad(create, sizeof create);
-    uint8_t create_short[4 + 6] = {1, 0x11, 0, 6, 0, 1, 0, 3, 9, 9};
+    uint8_t create_short[4 + 7] = {1, 0x11, 0, 7, 0, 1, 0, 0, 3, 9, 9};
     expect_bad(create_short, sizeof create_short);
 
     /* 헤더가 다 오기 전에는 판단하지 않는다 */

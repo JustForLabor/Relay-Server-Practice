@@ -51,3 +51,11 @@ int tick_ms_until(uint64_t deadline, uint64_t now)
     uint64_t ms = (deadline - now + NS_PER_MS - 1) / NS_PER_MS;
     return ms > INT_MAX ? INT_MAX : (int)ms;
 }
+
+uint32_t tick_late_us(uint64_t deadline, uint64_t now)
+{
+    if (now <= deadline)
+        return 0;
+    uint64_t us = (now - deadline) / 1000;
+    return us > UINT32_MAX ? UINT32_MAX : (uint32_t)us;
+}
