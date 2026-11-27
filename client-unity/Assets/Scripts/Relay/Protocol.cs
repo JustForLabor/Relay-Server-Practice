@@ -21,6 +21,10 @@ namespace Relay.Net
         public const byte MatchEndByGame = 0;
         public const byte MatchEndTooFew = 1;
 
+        /// <summary>방 전송 방식이 0(TCP) · 1(UDP)인가(4.1절). 다른 값은 형식 위반이다.</summary>
+        public static bool IsValidTransport(byte transport) =>
+            transport == (byte)RoomTransport.Tcp || transport == (byte)RoomTransport.Udp;
+
         /// <summary>
         /// 서버 → 클라이언트 type의 허용 길이(4장 표). 가변 길이 메시지는 범위만 보고,
         /// 내부 개수와 맞는지는 메시지 해석(ServerMessages)에서 본다.
@@ -31,8 +35,8 @@ namespace Relay.Net
             switch (type)
             {
                 case MsgType.Welcome: min = 9; max = MaxPayload; return true;
-                case MsgType.RoomList: min = 3; max = 3 + 6 * MaxRoomList; return true;
-                case MsgType.RoomJoined: min = 17; max = 17 + MaxSettings; return true;
+                case MsgType.RoomList: min = 3; max = 3 + 7 * MaxRoomList; return true;
+                case MsgType.RoomJoined: min = 18; max = 18 + MaxSettings; return true;
                 case MsgType.PlayerJoined:
                 case MsgType.PlayerLeft:
                 case MsgType.MatchEnd:
@@ -98,6 +102,23 @@ namespace Relay.Net
         BadGameInput = 7,
         ServerFull = 8,
         BadSettings = 9,
+        UdpRequired = 10,
+    }
+
+    /// <summary>
+    /// 방의 게임 데이터 전송 방식(4.1절 · 7장). 방을 만든 사람이 정하고 서버가 방에 고정한다.
+    /// TCP 방은 GAME_IN · GAME_OUT 모두 TCP, UDP 방은 GAME_IN과 비신뢰 GAME_OUT이 UDP다.
+    /// </summary>
+    public enum RoomTransport : byte
+    {
+        Tcp = 0,
+        Udp = 1,
+    }
+
+    public static class RoomTransportExtensions
+    {
+        /// <summary>화면 · 로그에 쓰는 전송 방식 이름.</summary>
+        public static string DisplayName(this RoomTransport transport) => transport == RoomTransport.Udp ? "UDP" : "TCP";
     }
 
     /// <summary>

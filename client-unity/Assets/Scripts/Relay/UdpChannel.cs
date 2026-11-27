@@ -8,26 +8,26 @@ namespace Relay.Net
 {
     public enum UdpState
     {
-        /// <summary>UDP를 쓰지 않는다(요청하지 않았거나 아직 WELCOME 전).</summary>
+        /// <summary>아직 묶기를 시작하지 않았다(WELCOME 전).</summary>
         Off,
         /// <summary>UDP_BIND를 보내며 UDP_BOUND를 기다린다.</summary>
         Binding,
-        /// <summary>묶였다. GAME_IN은 UDP로, 비신뢰 GAME_OUT은 UDP로 온다.</summary>
+        /// <summary>묶였다. UDP 방에 들어갈 수 있고, 그 방에서 GAME_IN · 비신뢰 GAME_OUT이 UDP로 오간다.</summary>
         Bound,
-        /// <summary>2초 안에 묶이지 않아(또는 소켓 오류로) 포기했다. TCP만 쓴다.</summary>
+        /// <summary>2초 안에 묶이지 않아(또는 소켓 오류로) 포기했다. 이 연결은 TCP 방만 쓸 수 있다.</summary>
         Failed,
     }
 
     /// <summary>
     /// TCP 연결 하나에 딸린 UDP 소켓(protocol.md 7장). 서버의 같은 주소 · 같은 포트로 connect 해 두어
     /// 운영체제가 다른 출처의 데이터그램을 걸러 내게 한다. 백그라운드 스레드 하나가 묶기(0.2초마다 UDP_BIND,
-    /// 2초에 포기)와 받기를 함께 한다. 받은 GAME_OUT은 onFrame으로 넘겨 TCP와 같은 큐에 합친다.
+    /// 2초에 포기)와 받기를 함께 한다. 받은 GAME_OUT · PONG(UDP PING의 답)은 onFrame으로 넘겨 TCP와 같은 큐에 합친다.
     /// </summary>
     internal sealed class UdpChannel
     {
         private readonly Socket _socket;
         private readonly uint _token;
-        private readonly Action<Frame> _onFrame;
+        private readonly Action<Frame, double> _onFrame; // 프레임, 도착 시각(RelayClock ms)
         private readonly Action<UdpState, string> _onState;
         private Thread _thread;
         private volatile UdpState _state = UdpState.Binding;
@@ -38,7 +38,7 @@ namespace Relay.Net
         /// <summary>형식이 어긋나 버린 데이터그램 수.</summary>
         public int Dropped => Volatile.Read(ref _dropped);
 
-        public UdpChannel(IPAddress address, int port, uint token, Action<Frame> onFrame, Action<UdpState, string> onState)
+        public UdpChannel(IPAddress address, int port, uint token, Action<Frame, double> onFrame, Action<UdpState, string> onState)
         {
             _token = token;
             _onFrame = onFrame;
@@ -137,9 +137,11 @@ namespace Relay.Net
         private void Receive(byte[] buf)
         {
             int n;
+            double arrivedMs;
             try
             {
                 n = _socket.Receive(buf);
+                arrivedMs = RelayClock.NowMs; // 받은 직후: 메인 스레드의 프레임 대기는 들지 않는다
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
@@ -165,7 +167,7 @@ namespace Relay.Net
                 return;
             }
             // 포기한 뒤에도 GAME_OUT은 받는다: UDP_BOUND만 사라졌다면 서버는 이미 묶었다고 보고 STATE를 UDP로 보낸다.
-            _onFrame(f);
+            _onFrame(f, arrivedMs);
         }
     }
 }

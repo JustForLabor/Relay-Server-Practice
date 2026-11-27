@@ -6,7 +6,9 @@
         "UnityEditor.TestRunner",
         "Relay.Net",
         "Pong.Protocol",
-        "Pong.Game"
+        "Pong.Game",
+        "Relay.Lobby",
+        "UnityEngine.UI"
     ],
     "includePlatforms": [
         "Editor"

@@ -7,6 +7,7 @@ namespace Relay.Tests
 {
     /// <summary>
     /// 실제 서버(127.0.0.1:7777, Docker)에 RelayConnection 두 개로 붙어 흐름 전체를 확인한다.
+    /// 여기의 연결은 UDP로 묶지 않으므로 TCP 방(7장)만 쓴다.
     /// 서버가 없으면 실패한다: 이 테스트의 목적이 서버와 바이트가 맞는지 보는 것이라 건너뛰면 의미가 없다.
     /// </summary>
     [Category("Server")]
@@ -45,21 +46,24 @@ namespace Relay.Tests
             ServerPeer a = Connect("A"), b = Connect("B");
             byte[] settings = FastSettings();
 
-            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPublic, settings));
+            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPublic, RoomTransport.Tcp, settings));
             var ja = RoomJoined.Parse(a.WaitFor(MsgType.RoomJoined).Payload);
             Assert.AreEqual(0, ja.MySlot);
             Assert.IsFalse(ja.IsPrivate);
+            Assert.AreEqual(RoomTransport.Tcp, ja.Transport);
             Assert.IsNull(ja.Code);
             CollectionAssert.AreEqual(settings, ja.Settings, "room must keep the settings we sent");
 
             b.Send(ClientMessages.ListRooms(PongIds.GameId));
             var list = RoomList.Parse(b.WaitFor(MsgType.RoomList).Payload);
-            Assert.IsTrue(list.Rooms.Exists(r => r.RoomId == ja.RoomId && r.Players == 1 && r.MaxPlayers == 2), "room in list");
+            Assert.IsTrue(list.Rooms.Exists(r => r.RoomId == ja.RoomId && r.Players == 1 && r.MaxPlayers == 2 &&
+                                                 r.Transport == RoomTransport.Tcp), "room in list with its transport");
 
             b.Send(ClientMessages.JoinRoom(ja.RoomId));
             var jb = RoomJoined.Parse(b.WaitFor(MsgType.RoomJoined).Payload);
             Assert.AreEqual(ja.RoomId, jb.RoomId);
             Assert.AreEqual(1, jb.MySlot);
+            Assert.AreEqual(RoomTransport.Tcp, jb.Transport, "joiner sees the room transport");
             Assert.AreEqual(3, jb.PlayerMask);
             CollectionAssert.AreEqual(settings, jb.Settings);
             Assert.AreEqual(1, SimpleMessages.ParseU8(a.WaitFor(MsgType.PlayerJoined).Payload));
@@ -97,7 +101,7 @@ namespace Relay.Tests
         public void PrivateRoom_JoinByCode()
         {
             ServerPeer a = Connect("A"), b = Connect("B");
-            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPrivate, null));
+            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPrivate, RoomTransport.Tcp, null));
             var ja = RoomJoined.Parse(a.WaitFor(MsgType.RoomJoined).Payload);
             Assert.IsTrue(ja.IsPrivate);
             Assert.IsTrue(Protocol.IsValidRoomCode(ja.Code), $"code '{ja.Code}'");
@@ -122,7 +126,7 @@ namespace Relay.Tests
             ServerPeer a = Connect("A");
             var s = new PongSettings { paddle_h = 400 }; // field_h 600의 절반(300)을 넘는다
             Assert.IsNotNull(s.Validate());
-            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPublic, s.ToBytes()));
+            a.Send(ClientMessages.CreateRoom(PongIds.GameId, Protocol.VisibilityPublic, RoomTransport.Tcp, s.ToBytes()));
             var err = ErrorMessage.Parse(a.WaitFor(MsgType.Error).Payload);
             Assert.AreEqual(ErrorCode.BadSettings, err.Kind);
 

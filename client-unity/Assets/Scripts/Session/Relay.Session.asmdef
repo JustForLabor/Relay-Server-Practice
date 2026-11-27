@@ -1,0 +1,16 @@
+{
+    "name": "Relay.Session",
+    "rootNamespace": "Relay.Session",
+    "references": [
+        "Relay.Net"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -28,17 +28,22 @@ namespace Relay.Tests
         /// <summary>지금까지 받은 STATE 중 tick이 가장 큰 것. UDP로는 순서가 바뀌어 올 수 있다.</summary>
         public PongState Latest;
         public bool HasState;
+        /// <summary>받은 INPUT_FEEDBACK 전부(신뢰 TCP라 순서대로 온다).</summary>
+        public readonly System.Collections.Generic.List<PongFeedback> Feedbacks = new System.Collections.Generic.List<PongFeedback>();
 
         public int States => StatesTcp + StatesUdp;
         public int Goals => GoalsTcp + GoalsUdp;
 
         private ServerPeer(string name) { Name = name; }
 
-        /// <summary>접속하고 WELCOME을 확인한다. udp면 UDP_BOUND까지 기다린다(묶기는 2초 안에 끝나야 한다).</summary>
-        public static ServerPeer Connect(string name, bool udp = false)
+        /// <summary>
+        /// 접속하고 WELCOME을 확인한다. bindUdp면 UDP_BOUND까지 기다린다(묶기는 2초 안에 끝나야 한다).
+        /// bindUdp = false는 묶이지 않은 연결: TCP 방만 들어갈 수 있다(7장).
+        /// </summary>
+        public static ServerPeer Connect(string name, bool bindUdp = false)
         {
             var p = new ServerPeer(name);
-            p.Conn.Start(Host, Port, useUdp: udp);
+            p.Conn.Start(Host, Port, bindUdp: bindUdp);
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < Wait)
             {
@@ -54,7 +59,7 @@ namespace Relay.Tests
             var w = Welcome.Parse(p.WaitFor(MsgType.Welcome).Payload);
             Assert.IsTrue(w.Games.Exists(g => g.GameId == PongIds.GameId && g.MinPlayers == 2 && g.TickHz == 30),
                 "WELCOME must list Pong (game 1, 2 players, 30Hz)");
-            if (udp)
+            if (bindUdp)
                 p.WaitUdpBound();
             return p;
         }
@@ -81,7 +86,10 @@ namespace Relay.Tests
             Assert.Fail($"{Name}: no UdpBound/UdpFailed event in {UdpDatagram.BindGiveUpMs + 1000} ms");
         }
 
-        public Frame WaitFor(byte type, int timeoutMs = Wait)
+        public Frame WaitFor(byte type, int timeoutMs = Wait) => WaitForEvent(type, timeoutMs).Frame;
+
+        /// <summary>WaitFor와 같지만 어느 길(ViaUdp)로 왔는지도 돌려준다.</summary>
+        public RelayEvent WaitForEvent(byte type, int timeoutMs = Wait)
         {
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < timeoutMs)
@@ -97,7 +105,7 @@ namespace Relay.Tests
                     continue;
                 Count(e);
                 if (e.Frame.Type == type)
-                    return e.Frame;
+                    return e;
                 if (e.Frame.Type == MsgType.Error && type != MsgType.Error)
                     Assert.Fail($"{Name}: ERROR {ErrorMessage.Parse(e.Frame.Payload)} while waiting for 0x{type:X2}");
             }
@@ -124,6 +132,11 @@ namespace Relay.Tests
             if (f.Payload[0] == PongIds.OutGoal)
             {
                 if (e.ViaUdp) GoalsUdp++; else GoalsTcp++;
+            }
+            if (f.Payload[0] == PongIds.OutInputFeedback)
+            {
+                Assert.IsFalse(e.ViaUdp, $"{Name}: INPUT_FEEDBACK is reliable → TCP");
+                Feedbacks.Add(PongFeedback.Parse(f.Payload));
             }
         }
 

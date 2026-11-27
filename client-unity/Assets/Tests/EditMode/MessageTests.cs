@@ -34,23 +34,46 @@ namespace Relay.Tests
         public void Client_ListQuickJoin()
         {
             Assert.AreEqual(1, ClientMessages.ParseGameId(Split(ClientMessages.ListRooms(1), MsgType.ListRooms)));
-            Assert.AreEqual(2, ClientMessages.ParseGameId(Split(ClientMessages.QuickJoin(2), MsgType.QuickJoin)));
+
+            // QUICK_JOIN = u16 game_id, u8 transport (4.1절): 길이 3.
+            byte[] p = Split(ClientMessages.QuickJoin(2, RoomTransport.Udp), MsgType.QuickJoin);
+            CollectionAssert.AreEqual(new byte[] { 0, 2, 1 }, p);
+            ClientMessages.ParseQuickJoin(p, out ushort game, out RoomTransport transport);
+            Assert.AreEqual(2, game);
+            Assert.AreEqual(RoomTransport.Udp, transport);
+            CollectionAssert.AreEqual(new byte[] { 0, 1, 0 }, Split(ClientMessages.QuickJoin(1, RoomTransport.Tcp), MsgType.QuickJoin));
         }
 
         [Test]
         public void Client_CreateRoom()
         {
-            var settings = new byte[25];
+            var settings = new byte[26];
             settings[24] = 9;
-            byte[] p = Split(ClientMessages.CreateRoom(1, Protocol.VisibilityPrivate, settings), MsgType.CreateRoom);
-            Assert.AreEqual(29, p.Length);
-            ClientMessages.ParseCreateRoom(p, out ushort game, out byte vis, out byte[] s);
+            settings[25] = 4;
+            byte[] p = Split(ClientMessages.CreateRoom(1, Protocol.VisibilityPrivate, RoomTransport.Udp, settings), MsgType.CreateRoom);
+            Assert.AreEqual(31, p.Length); // 5 + settings_len
+            Assert.AreEqual(1, p[3], "transport byte after visibility");
+            Assert.AreEqual(26, p[4], "settings_len after transport");
+            ClientMessages.ParseCreateRoom(p, out ushort game, out byte vis, out RoomTransport transport, out byte[] s);
             Assert.AreEqual(1, game);
             Assert.AreEqual(1, vis);
+            Assert.AreEqual(RoomTransport.Udp, transport);
             CollectionAssert.AreEqual(settings, s);
 
-            p = Split(ClientMessages.CreateRoom(2, Protocol.VisibilityPublic, null), MsgType.CreateRoom);
-            CollectionAssert.AreEqual(new byte[] { 0, 2, 0, 0 }, p);
+            p = Split(ClientMessages.CreateRoom(2, Protocol.VisibilityPublic, RoomTransport.Tcp, null), MsgType.CreateRoom);
+            CollectionAssert.AreEqual(new byte[] { 0, 2, 0, 0, 0 }, p);
+        }
+
+        [Test]
+        public void Client_TransportOutsideZeroOneIsRejected()
+        {
+            // 0 · 1 밖의 transport는 서버가 바로 끊는 형식 위반(5.3절): 보내기 전에 막고, 읽을 때도 거부한다.
+            Assert.Throws<System.ArgumentException>(() => ClientMessages.QuickJoin(1, (RoomTransport)2));
+            Assert.Throws<System.ArgumentException>(() => ClientMessages.CreateRoom(1, 0, (RoomTransport)2, null));
+            Assert.Throws<ProtocolException>(() => ClientMessages.ParseQuickJoin(new byte[] { 0, 1, 2 }, out _, out _));
+            Assert.Throws<ProtocolException>(() =>
+                ClientMessages.ParseCreateRoom(new byte[] { 0, 1, 0, 2, 0 }, out _, out _, out _, out _));
+            Assert.Throws<ProtocolException>(() => ClientMessages.ParseQuickJoin(new byte[] { 0, 1 }, out _, out _), "old 2-byte QUICK_JOIN");
         }
 
         [Test]
@@ -85,13 +108,22 @@ namespace Relay.Tests
         public void Server_RoomList()
         {
             var l = new RoomList { GameId = 1 };
-            l.Rooms.Add(new RoomEntry { RoomId = 5, Players = 1, MaxPlayers = 2 });
-            l.Rooms.Add(new RoomEntry { RoomId = 70000, Players = 1, MaxPlayers = 2 });
-            var r = RoomList.Parse(ThroughDecoder(MsgType.RoomList, l.ToPayload()).Payload);
+            l.Rooms.Add(new RoomEntry { RoomId = 5, Players = 1, MaxPlayers = 2, Transport = RoomTransport.Udp });
+            l.Rooms.Add(new RoomEntry { RoomId = 70000, Players = 1, MaxPlayers = 2, Transport = RoomTransport.Tcp });
+            byte[] payload = l.ToPayload();
+            Assert.AreEqual(3 + 7 * 2, payload.Length);
+            var r = RoomList.Parse(ThroughDecoder(MsgType.RoomList, payload).Payload);
             Assert.AreEqual(1, r.GameId);
             Assert.AreEqual(2, r.Rooms.Count);
+            Assert.AreEqual(RoomTransport.Udp, r.Rooms[0].Transport);
             Assert.AreEqual(70000u, r.Rooms[1].RoomId);
-            Assert.Throws<ProtocolException>(() => RoomList.Parse(new byte[] { 0, 1, 2, 0, 0, 0, 5, 1, 2 }));
+            Assert.AreEqual(RoomTransport.Tcp, r.Rooms[1].Transport);
+            // 방 두 개라고 했는데 하나뿐.
+            Assert.Throws<ProtocolException>(() => RoomList.Parse(new byte[] { 0, 1, 2, 0, 0, 0, 5, 1, 2, 1 }));
+            // 옛 6바이트 항목(transport 없음)은 길이가 맞지 않는다.
+            Assert.Throws<ProtocolException>(() => RoomList.Parse(new byte[] { 0, 1, 1, 0, 0, 0, 5, 1, 2 }));
+            // transport 2는 명세 위반.
+            Assert.Throws<ProtocolException>(() => RoomList.Parse(new byte[] { 0, 1, 1, 0, 0, 0, 5, 1, 2, 2 }));
         }
 
         [Test]
@@ -99,24 +131,43 @@ namespace Relay.Tests
         {
             var j = new RoomJoined
             {
-                RoomId = 42, GameId = 1, MySlot = 1, MaxPlayers = 2, Visibility = 1, Code = "K7M2PQ",
-                PlayerMask = 3, Settings = new byte[25],
+                RoomId = 42, GameId = 1, MySlot = 1, MaxPlayers = 2, Visibility = 1, Transport = RoomTransport.Udp,
+                Code = "K7M2PQ", PlayerMask = 3, Settings = new byte[26],
             };
             var r = RoomJoined.Parse(ThroughDecoder(MsgType.RoomJoined, j.ToPayload()).Payload);
             Assert.AreEqual(42u, r.RoomId);
             Assert.AreEqual(1, r.MySlot);
             Assert.IsTrue(r.IsPrivate);
+            Assert.AreEqual(RoomTransport.Udp, r.Transport);
             Assert.AreEqual("K7M2PQ", r.Code);
             Assert.AreEqual(3, r.PlayerMask);
-            Assert.AreEqual(25, r.Settings.Length);
+            Assert.AreEqual(26, r.Settings.Length);
 
             j.Visibility = 0;
+            j.Transport = RoomTransport.Tcp;
             j.Code = null;
             j.Settings = new byte[0];
             byte[] p = j.ToPayload();
-            Assert.AreEqual(17, p.Length);
-            CollectionAssert.AreEqual(new byte[6], new[] { p[9], p[10], p[11], p[12], p[13], p[14] });
-            Assert.IsNull(RoomJoined.Parse(p).Code);
+            Assert.AreEqual(18, p.Length);
+            Assert.AreEqual(0, p[9], "transport byte after visibility");
+            CollectionAssert.AreEqual(new byte[6], new[] { p[10], p[11], p[12], p[13], p[14], p[15] });
+            RoomJoined pub = RoomJoined.Parse(ThroughDecoder(MsgType.RoomJoined, p).Payload);
+            Assert.IsNull(pub.Code);
+            Assert.AreEqual(RoomTransport.Tcp, pub.Transport);
+
+            p[9] = 2;
+            Assert.Throws<ProtocolException>(() => RoomJoined.Parse(p), "transport 2");
+        }
+
+        [Test]
+        public void Server_RoomJoinedLengthBounds()
+        {
+            Assert.IsTrue(Protocol.TryGetServerLength(MsgType.RoomJoined, out int min, out int max));
+            Assert.AreEqual(18, min);
+            Assert.AreEqual(18 + Protocol.MaxSettings, max);
+            Assert.IsTrue(Protocol.TryGetServerLength(MsgType.RoomList, out min, out max));
+            Assert.AreEqual(3, min);
+            Assert.AreEqual(3 + 7 * Protocol.MaxRoomList, max);
         }
 
         [Test]
@@ -134,6 +185,17 @@ namespace Relay.Tests
             Assert.AreEqual(ErrorCode.BadSettings, err.Kind);
             Assert.AreEqual("범위", err.Reason);
             Assert.AreEqual(ErrorCode.BadState, ErrorMessage.Parse(new byte[] { 0, 1 }).Kind);
+        }
+
+        [Test]
+        public void Server_UdpRequiredErrorMapsToKoreanReason()
+        {
+            // 5.4절 code 10: UDP 방인데 이 연결이 묶이지 않았다(연결 유지).
+            var err = ErrorMessage.Parse(ThroughDecoder(MsgType.Error, new ErrorMessage { Code = 10 }.ToPayload()).Payload);
+            Assert.AreEqual(ErrorCode.UdpRequired, err.Kind);
+            Assert.AreEqual("UDP 연결이 없어 UDP 방에 들어갈 수 없습니다 (10)", Relay.Lobby.LobbyController.Describe(err));
+            err.Reason = "bind first";
+            Assert.AreEqual("UDP 연결이 없어 UDP 방에 들어갈 수 없습니다 (10: bind first)", Relay.Lobby.LobbyController.Describe(err));
         }
 
         [Test]

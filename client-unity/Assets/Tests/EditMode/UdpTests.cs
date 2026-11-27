@@ -45,7 +45,7 @@ namespace Relay.Tests
         }
 
         [Test]
-        public void ServerDatagram_AcceptsBoundAndGameOut()
+        public void ServerDatagram_AcceptsBoundGameOutAndPong()
         {
             byte[] bound = FrameEncoder.Encode(MsgType.UdpBound, null);
             Assert.IsTrue(UdpDatagram.TryParseServer(bound, bound.Length, out Frame f));
@@ -60,6 +60,12 @@ namespace Relay.Tests
             Assert.IsTrue(UdpDatagram.TryParseServer(buf, state.Length, out f));
             Assert.AreEqual(MsgType.GameOut, f.Type);
             Assert.AreEqual(120u, PongState.Parse(f.Payload).Tick);
+
+            // 7장 UDP PING: 서버는 묶인 주소로 PONG(8바이트)을 UDP로 답한다.
+            byte[] pong = FrameEncoder.Encode(MsgType.Pong, new PayloadWriter(8).U32(1234).U32(99).Done());
+            Assert.IsTrue(UdpDatagram.TryParseServer(pong, pong.Length, out f));
+            Assert.AreEqual(MsgType.Pong, f.Type);
+            Assert.AreEqual(1234u, PongReply.Parse(f.Payload).ClientTimeMs);
         }
 
         [Test]
@@ -79,6 +85,8 @@ namespace Relay.Tests
                 ("GAME_OUT over 500", FrameEncoder.Encode(MsgType.GameOut, new byte[501])),
                 ("TCP-only WELCOME", FrameEncoder.Encode(MsgType.Welcome, new byte[9])),
                 ("TCP-only ERROR", FrameEncoder.Encode(MsgType.Error, new byte[] { 0, 1 })),
+                ("PONG too short", FrameEncoder.Encode(MsgType.Pong, new byte[7])),
+                ("PONG too long", FrameEncoder.Encode(MsgType.Pong, new byte[9])),
                 ("client type", FrameEncoder.Encode(MsgType.GameIn, new byte[5])),
             };
             foreach (var (why, data) in bad)
@@ -120,7 +128,7 @@ namespace Relay.Tests
             public RelayConnection ConnectClient()
             {
                 var conn = new RelayConnection();
-                conn.Start("127.0.0.1", Port, useUdp: true);
+                conn.Start("127.0.0.1", Port); // 묶기는 기본으로 시작한다(7장 묶기 1번)
                 _accepted = Tcp.AcceptTcpClient();
                 var w = new Welcome { ConnId = 7, UdpToken = Token };
                 w.Games.Add(new GameInfo { GameId = 1, MinPlayers = 2, MaxPlayers = 2, TickHz = 30, Name = "Pong" });
@@ -227,6 +235,21 @@ namespace Relay.Tests
                 Assert.AreEqual(3u, PongState.Parse(e.Frame.Payload).Tick);
                 Assert.AreEqual(1, conn.UdpDropped);
                 Assert.IsTrue(conn.IsConnected);
+
+                // 7장 UDP PING: PING은 토큰과 함께 UDP로 가고, 서버의 UDP PONG은 UDP 표시와 함께 같은 큐로 온다.
+                Assert.IsTrue(conn.SendUdp(ClientMessages.Ping(4242)));
+                byte[] pingDatagram = server.Udp.Receive(ref from);
+                Assert.IsTrue(UdpDatagram.TryParseClient(pingDatagram, pingDatagram.Length, out uint pingToken, out Frame ping));
+                Assert.AreEqual(Token, pingToken);
+                Assert.AreEqual(MsgType.Ping, ping.Type);
+                Assert.AreEqual(4242u, ClientMessages.ParseU32(ping.Payload));
+                byte[] pong = FrameEncoder.Encode(MsgType.Pong, new PayloadWriter(8).U32(4242).U32(7).Done());
+                server.Udp.Send(pong, pong.Length, from);
+                RelayEvent pongEvent = WaitEvent(conn, RelayEventKind.Frame, 2000);
+                Assert.IsTrue(pongEvent.ViaUdp, "PONG arrived over UDP");
+                Assert.AreEqual(MsgType.Pong, pongEvent.Frame.Type);
+                Assert.AreEqual(4242u, PongReply.Parse(pongEvent.Frame.Payload).ClientTimeMs);
+                Assert.AreEqual(1, conn.UdpDropped, "UDP PONG is not counted as malformed");
 
                 // 연결을 닫으면 UDP도 닫혀 더는 보낼 수 없다.
                 conn.Close();

@@ -62,6 +62,7 @@ namespace Relay.Net
         public uint RoomId;
         public byte Players;
         public byte MaxPlayers;
+        public RoomTransport Transport;
     }
 
     public sealed class RoomList
@@ -77,17 +78,29 @@ namespace Relay.Net
             if (count > Protocol.MaxRoomList)
                 throw new ProtocolException($"ROOM_LIST count {count} > {Protocol.MaxRoomList}");
             for (int i = 0; i < count; i++)
-                l.Rooms.Add(new RoomEntry { RoomId = r.U32(), Players = r.U8(), MaxPlayers = r.U8() });
+                l.Rooms.Add(new RoomEntry
+                {
+                    RoomId = r.U32(), Players = r.U8(), MaxPlayers = r.U8(), Transport = ReadTransport(r, "ROOM_LIST"),
+                });
             r.End("ROOM_LIST");
             return l;
         }
 
         public byte[] ToPayload()
         {
-            var w = new PayloadWriter(3 + 6 * Rooms.Count).U16(GameId).U8((byte)Rooms.Count);
+            var w = new PayloadWriter(3 + 7 * Rooms.Count).U16(GameId).U8((byte)Rooms.Count);
             foreach (var e in Rooms)
-                w.U32(e.RoomId).U8(e.Players).U8(e.MaxPlayers);
+                w.U32(e.RoomId).U8(e.Players).U8(e.MaxPlayers).U8((byte)e.Transport);
             return w.Done();
+        }
+
+        /// <summary>transport 바이트를 읽는다. 0 · 1이 아니면 서버가 명세를 어긴 것이다(4.1절).</summary>
+        internal static RoomTransport ReadTransport(PayloadReader r, string what)
+        {
+            byte t = r.U8();
+            if (!Protocol.IsValidTransport(t))
+                throw new ProtocolException($"{what} transport {t}");
+            return (RoomTransport)t;
         }
     }
 
@@ -98,6 +111,8 @@ namespace Relay.Net
         public byte MySlot;
         public byte MaxPlayers;
         public byte Visibility;
+        /// <summary>방 전송 방식. 이 방의 게임 데이터는 모두 이 길로 오간다(7장).</summary>
+        public RoomTransport Transport;
         /// <summary>비공개 방의 입장 코드. 공개 방이면 null(바이트는 0 여섯 개).</summary>
         public string Code;
         public byte PlayerMask;
@@ -112,6 +127,7 @@ namespace Relay.Net
             {
                 RoomId = r.U32(), GameId = r.U16(), MySlot = r.U8(), MaxPlayers = r.U8(), Visibility = r.U8(),
             };
+            j.Transport = RoomList.ReadTransport(r, "ROOM_JOINED");
             byte[] code = r.Bytes(Protocol.RoomCodeLength);
             j.Code = Array.TrueForAll(code, b => b == 0) ? null : Encoding.ASCII.GetString(code);
             j.PlayerMask = r.U8();
@@ -128,8 +144,8 @@ namespace Relay.Net
             var code = new byte[Protocol.RoomCodeLength];
             if (Code != null)
                 Encoding.ASCII.GetBytes(Code, 0, Protocol.RoomCodeLength, code, 0);
-            return new PayloadWriter(17 + Settings.Length)
-                .U32(RoomId).U16(GameId).U8(MySlot).U8(MaxPlayers).U8(Visibility)
+            return new PayloadWriter(18 + Settings.Length)
+                .U32(RoomId).U16(GameId).U8(MySlot).U8(MaxPlayers).U8(Visibility).U8((byte)Transport)
                 .Bytes(code).U8(PlayerMask).U8((byte)Settings.Length).Bytes(Settings).Done();
         }
     }

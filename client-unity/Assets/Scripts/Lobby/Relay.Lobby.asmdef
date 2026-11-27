@@ -3,6 +3,8 @@
     "rootNamespace": "Relay.Lobby",
     "references": [
         "Relay.Net",
+        "Relay.UI",
+        "Relay.Session",
         "UnityEngine.UI"
     ],
     "includePlatforms": [],

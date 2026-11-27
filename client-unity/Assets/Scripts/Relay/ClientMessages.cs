@@ -12,18 +12,30 @@ namespace Relay.Net
         public static byte[] ListRooms(ushort gameId) =>
             FrameEncoder.Encode(MsgType.ListRooms, new PayloadWriter(2).U16(gameId).Done());
 
-        public static byte[] QuickJoin(ushort gameId) =>
-            FrameEncoder.Encode(MsgType.QuickJoin, new PayloadWriter(2).U16(gameId).Done());
+        public static byte[] QuickJoin(ushort gameId, RoomTransport transport)
+        {
+            CheckTransport(transport);
+            return FrameEncoder.Encode(MsgType.QuickJoin, new PayloadWriter(3).U16(gameId).U8((byte)transport).Done());
+        }
 
-        public static byte[] CreateRoom(ushort gameId, byte visibility, byte[] settings)
+        public static byte[] CreateRoom(ushort gameId, byte visibility, RoomTransport transport, byte[] settings)
         {
             int n = settings == null ? 0 : settings.Length;
             if (n > Protocol.MaxSettings)
                 throw new ArgumentException($"settings {n} > {Protocol.MaxSettings}");
             if (visibility > Protocol.VisibilityPrivate)
                 throw new ArgumentException($"visibility {visibility}");
-            var p = new PayloadWriter(4 + n).U16(gameId).U8(visibility).U8((byte)n).Bytes(settings).Done();
+            CheckTransport(transport);
+            var p = new PayloadWriter(5 + n).U16(gameId).U8(visibility).U8((byte)transport).U8((byte)n)
+                .Bytes(settings).Done();
             return FrameEncoder.Encode(MsgType.CreateRoom, p);
+        }
+
+        /// <summary>0 · 1 밖의 값을 보내면 서버가 바로 끊는다(5.3절). 보내기 전에 막는다.</summary>
+        private static void CheckTransport(RoomTransport transport)
+        {
+            if (!Protocol.IsValidTransport((byte)transport))
+                throw new ArgumentException($"transport {(byte)transport}");
         }
 
         public static byte[] JoinRoom(uint roomId) =>
@@ -66,16 +78,26 @@ namespace Relay.Net
             return id;
         }
 
-        public static void ParseCreateRoom(byte[] p, out ushort gameId, out byte visibility, out byte[] settings)
+        public static void ParseCreateRoom(byte[] p, out ushort gameId, out byte visibility, out RoomTransport transport,
+                                           out byte[] settings)
         {
             var r = new PayloadReader(p);
             gameId = r.U16();
             visibility = r.U8();
+            transport = RoomList.ReadTransport(r, "CREATE_ROOM");
             int n = r.U8();
             if (n > Protocol.MaxSettings)
                 throw new ProtocolException($"settings_len {n} > {Protocol.MaxSettings}");
             settings = r.Bytes(n);
             r.End("CREATE_ROOM");
+        }
+
+        public static void ParseQuickJoin(byte[] p, out ushort gameId, out RoomTransport transport)
+        {
+            var r = new PayloadReader(p);
+            gameId = r.U16();
+            transport = RoomList.ReadTransport(r, "QUICK_JOIN");
+            r.End("QUICK_JOIN");
         }
 
         public static uint ParseU32(byte[] p)

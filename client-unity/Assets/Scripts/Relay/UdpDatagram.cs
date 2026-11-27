@@ -30,8 +30,8 @@ namespace Relay.Net
         public static byte[] Bind(uint token) => Build(token, FrameEncoder.Encode(MsgType.UdpBind, null));
 
         /// <summary>
-        /// 서버가 UDP로 보내는 것은 UDP_BOUND와 비신뢰 GAME_OUT뿐이다(7장 묶기 3번). 그 밖의 type은
-        /// TCP로만 오가는 메시지이므로 UDP로 왔으면 어긋난 데이터그램으로 본다.
+        /// 서버가 UDP로 보내는 것은 UDP_BOUND, 비신뢰 GAME_OUT, UDP PING에 답한 PONG뿐이다(7장 묶기 3번 · UDP PING).
+        /// 그 밖의 type은 TCP로만 오가는 메시지이므로 UDP로 왔으면 어긋난 데이터그램으로 본다.
         /// </summary>
         public static bool TryParseServer(byte[] data, int count, out Frame frame)
         {
@@ -39,6 +39,7 @@ namespace Relay.Net
             if (!TryHeader(data, 0, count, out byte type, out int len))
                 return false;
             bool ok = type == MsgType.UdpBound ? len == 0
+                : type == MsgType.Pong ? len == 8
                 : type == MsgType.GameOut && len >= 1 && len <= Protocol.MaxGamePayload;
             if (!ok)
                 return false;
