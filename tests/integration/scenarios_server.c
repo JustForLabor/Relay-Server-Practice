@@ -56,16 +56,20 @@ static void max_conns_body(server_proc *s)
         send_u32(&c[i], MSG_PING, 300u + (uint32_t)i);
         REQUIRE(client_wait_for(&c[i], MSG_PONG, &m, T_LONG) && wire_get_u32(m.p) == 300u + (uint32_t)i);
     }
-    send_u16(&c[0], MSG_QUICK_JOIN, GAME_PONG);
+    /* --no-udp: UDP_BIND에 답이 없어(2초) 묶기 실패. UDP 방은 만들 수도 들어갈 수도 없고(7장 5번)
+     * TCP 방만 쓴다. STATE는 TCP로 온다 */
+    REQUIRE(!client_udp_bind(&c[0]));
+    send_quick_join(&c[0], GAME_PONG, ROOM_TRANSPORT_UDP);
+    REQUIRE(client_expect_error(&c[0], ERR_UDP_REQUIRED));
+    send_create(&c[0], GAME_PONG, ROOM_VISIBILITY_PRIVATE, ROOM_TRANSPORT_UDP, NULL, 0);
+    REQUIRE(client_expect_error(&c[0], ERR_UDP_REQUIRED));
+    send_quick_join(&c[0], GAME_PONG, ROOM_TRANSPORT_TCP);
     REQUIRE(client_wait_for(&c[0], MSG_ROOM_JOINED, &m, T_LONG));
-    send_u16(&c[1], MSG_QUICK_JOIN, GAME_PONG);
+    send_quick_join(&c[1], GAME_PONG, ROOM_TRANSPORT_TCP);
     REQUIRE(client_wait_for(&c[1], MSG_ROOM_JOINED, &m, T_LONG));
     REQUIRE(client_wait_for(&c[0], MSG_PLAYER_JOINED, &m, T_LONG));
     REQUIRE(client_wait_for(&c[0], MSG_MATCH_START, &m, T_LONG));
     REQUIRE(client_wait_for(&c[1], MSG_MATCH_START, &m, T_LONG));
-
-    /* --no-udp: UDP_BIND에 답이 없어(2초) TCP만 쓰고, STATE는 TCP로 온다 */
-    REQUIRE(!client_udp_bind(&c[0]));
     client *cs[2] = {&c[0], &c[1]};
     pong_log logs[2];
     REQUIRE(pump_pong(cs, logs, 2, 500, 0));
@@ -161,12 +165,18 @@ static unsigned long long field(const unsigned long long v[NFIELDS], const char 
 
 static void stats_body(server_proc *s)
 {
-    client a, b;
-    REQUIRE(udp_pair(&a, &b, 1, 0, NULL, 0)); /* a는 UDP, b는 TCP만 */
-    client *cs[2] = {&a, &b};
-    ulog L[2];
-    /* 보고는 서버 시작 + n초. 2.6초 돌리면 마지막 보고의 1초 구간은 통째로 경기 중이다. */
-    REQUIRE(udp_pump(cs, L, 2, 2600, 0));
+    /* UDP 방 하나(a, b 묶임)와 TCP 방 하나(c, d 묶이지 않음)가 함께 돈다 */
+    client a, b, c, d;
+    REQUIRE(udp_pair(&a, &b, ROOM_TRANSPORT_UDP, 1, 1, NULL, 0));
+    REQUIRE(udp_pair(&c, &d, ROOM_TRANSPORT_TCP, 0, 0, NULL, 0));
+    client *cs[4] = {&a, &b, &c, &d};
+    ulog L[4];
+    /* 보고는 서버 시작 + n초. 2.6초 돌리면 마지막 보고의 1초 구간은 통째로 두 경기 중이다. */
+    REQUIRE(udp_pump(cs, L, 4, 2600, 0));
+    for (int i = 0; i < 2; i++)
+        REQUIRE(L[i].udp_states > 0 && L[i].tcp_states == 0 && L[i].bad_udp == 0);
+    for (int i = 2; i < 4; i++)
+        REQUIRE(L[i].tcp_states > 0 && L[i].udp_states == 0);
     char line[2048], last[2048] = "";
     int lines = 0;
     while (server_read_line(s, line, sizeof line, 0) == 1) {
@@ -181,25 +191,39 @@ static void stats_body(server_proc *s)
 #define F(name) field(v, name)
     REQUIRE(F("ts_ms") > 1600000000000ull);
     REQUIRE(F("interval_ms") >= 900 && F("interval_ms") <= 1500);
-    REQUIRE(F("conns") == 2 && F("rooms") == 1 && F("matches") == 1 && F("udp_bound") == 1);
-    /* 30Hz로 1초: 30번 언저리(ASan · 스케줄 흔들림 감안) */
-    REQUIRE(F("ticks") >= 20 && F("ticks") <= 40);
+    REQUIRE(F("conns") == 4 && F("rooms") == 2 && F("matches") == 2 && F("udp_bound") == 2);
+    /* 30Hz × 방 2개로 1초: 60번 언저리(ASan · 스케줄 흔들림 감안) */
+    REQUIRE(F("ticks") >= 40 && F("ticks") <= 80);
     REQUIRE(F("tick_samples") >= 1 && F("tick_samples") <= F("ticks"));
     REQUIRE(F("tick_us_p50") <= F("tick_us_p99") && F("tick_us_p99") <= F("tick_us_max"));
     REQUIRE(F("tick_us_max") < 1000000ull);
     REQUIRE(F("loop_samples") >= F("tick_samples") && F("loop_us_p99") < 1000000ull);
-    /* TCP: b의 GAME_IN(헤더 4 + 5)만 들어오고 b의 STATE(4 + 20)만 나간다 */
-    REQUIRE(F("tcp_rx_frames") >= 20 && F("tcp_rx_bytes") == 9 * F("tcp_rx_frames"));
-    REQUIRE(F("tcp_tx_frames") >= 20 && F("tcp_tx_bytes") == 24 * F("tcp_tx_frames"));
-    /* UDP: a의 묶음 n = 4(토큰 4 + 헤더 4 + 21)가 들어오고 a의 STATE가 나간다 */
-    REQUIRE(F("udp_rx_datagrams") >= 20 && F("udp_rx_bytes") == 29 * F("udp_rx_datagrams"));
-    REQUIRE(F("udp_tx_datagrams") >= 20 && F("udp_tx_bytes") == 24 * F("udp_tx_datagrams"));
+    /* UDP TX: UDP 방은 tick마다 두 사람의 STATE32(헤더 4 + 28)가 UDP로 나간다. 이것으로 진행 수를 방별로 나눈다. */
+    unsigned long long ticks = F("ticks");
+    unsigned long long udp_states = F("udp_tx_datagrams");
+    REQUIRE(udp_states % 2 == 0 && udp_states <= 2 * ticks);
+    unsigned long long udp_ticks = udp_states / 2, tcp_ticks = ticks - udp_ticks;
+    REQUIRE(udp_ticks >= 20 && tcp_ticks >= 20);
+    REQUIRE(F("udp_tx_bytes") == 32 * udp_states);
+    /* TCP TX: TCP 방의 tick마다 두 사람의 STATE32 + 두 방 모두 15tick마다 두 사람의 reliable
+     * FEEDBACK42(헤더 4 + 38). 보고 구간의 시작 tick에 따라 feedback 주기는 방마다 floor/ceil 횟수만큼 들어간다. */
+    unsigned long long tcp_states = 2 * tcp_ticks;
+    REQUIRE(F("tcp_tx_frames") >= tcp_states);
+    unsigned long long feedback_frames = F("tcp_tx_frames") - tcp_states;
+    REQUIRE(feedback_frames % 2 == 0);
+    REQUIRE(feedback_frames >= 2 * (udp_ticks / 15 + tcp_ticks / 15));
+    REQUIRE(feedback_frames <= 2 * ((udp_ticks + 14) / 15 + (tcp_ticks + 14) / 15));
+    REQUIRE(F("tcp_tx_bytes") == 32 * tcp_states + 42 * feedback_frames);
+    /* TCP RX: TCP 방 c, d의 단일 GAME_IN(헤더4 + 입력5)만. UDP 방은 입력을 TCP로 보내지 않는다.
+     * UDP RX: a, b의 묶음 n = 4(토큰 4 + 헤더 4 + 21). */
+    REQUIRE(F("tcp_rx_frames") >= 40 && F("tcp_rx_bytes") == 9 * F("tcp_rx_frames"));
+    REQUIRE(F("udp_rx_datagrams") >= 40 && F("udp_rx_bytes") == 29 * F("udp_rx_datagrams"));
     REQUIRE(F("udp_tx_dropped") == 0 && F("conns_rejected") == 0);
     REQUIRE(F("rss_kb") > 0);
 #undef F
-    client_quit(&a);
-    client_quit(&b);
-    sleep_ms(200); /* 서버가 두 끊김을 처리한 뒤 내려야 --quiet 확인에 뜻이 있다 */
+    for (int i = 0; i < 4; i++)
+        client_quit(cs[i]);
+    sleep_ms(200); /* 서버가 네 끊김을 처리한 뒤 내려야 --quiet 확인에 뜻이 있다 */
 }
 
 void scenario_m_stats(void)

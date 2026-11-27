@@ -1,8 +1,8 @@
 /* soak_main.c - 접속 · 경기 · 끊기를 오래 되풀이해 서버 메모리(RSS)가 늘어나는지, 끝날 때 누수가
  * 있는지 본다(make soak). 통합 테스트(make test)에는 넣지 않는다: 몇 분씩 걸린다.
  *
- * 한 바퀴(약 0.1초): 8명 접속 → 2명 UDP 묶기 → Pong 두 쌍 QUICK_JOIN으로 경기 시작 → 입력 몇 개
- * (묶인 쪽은 UDP 묶음) → Relay 방 하나 → 절반은 LEAVE 후 정상 종료, 절반은 RST로 끊기.
+ * 한 바퀴(약 0.1초): 8명 접속 → 2명 UDP 묶기 → Pong 두 쌍(UDP 방 하나, TCP 방 하나) QUICK_JOIN으로
+ * 경기 시작 → 입력 몇 개(UDP 방은 UDP 묶음) → Relay 방 하나 → 절반은 LEAVE 후 정상 종료, 절반은 RST로 끊기.
  * 10초마다 서버 RSS(/proc/<pid>/statm)를 찍고, 끝에 시작 · 끝 · 최대와 실패 수를 낸다.
  * 서버는 SIGTERM으로 내리고 종료 코드 0, 로그에 sanitizer 보고(ASan 빌드면 누수 포함)가 없어야 한다.
  *   사용: soak <relay-server> <seconds> <label>
@@ -77,24 +77,24 @@ static void one_round(void)
         g_conns++;
     }
     if (n == CLIENTS) {
-        if (!client_udp_bind(&cs[0]) || !client_udp_bind(&cs[2]))
+        if (!client_udp_bind(&cs[0]) || !client_udp_bind(&cs[1]))
             g_failures++;
-        /* 0 · 1, 2 · 3이 차례로 QUICK_JOIN: 앞사람이 만든 방에 뒷사람이 들어가 경기가 시작된다 */
+        /* 0 · 1은 UDP, 2 · 3은 TCP로 차례로 QUICK_JOIN: 앞사람이 만든 방에 뒷사람이 들어가 경기가 시작된다 */
         for (int i = 0; i < 4; i++) {
-            send_u16(&cs[i], MSG_QUICK_JOIN, GAME_PONG);
+            send_quick_join(&cs[i], GAME_PONG, i < 2 ? ROOM_TRANSPORT_UDP : ROOM_TRANSPORT_TCP);
             wait_skip(&cs[i], MSG_ROOM_JOINED);
         }
         for (int i = 0; i < 4; i++)
             wait_skip(&cs[i], MSG_MATCH_START);
         for (int k = 0; k < 3; k++) {
             for (int i = 0; i < 4; i++) {
-                if (cs[i].ufd != -1)
+                if (i < 2)
                     send_pong_batch_udp(&cs[i], (uint8_t)(k % 3));
                 else
                     send_pong_input(&cs[i], (uint8_t)(k % 3));
             }
         }
-        send_create(&cs[4], GAME_RELAY, ROOM_VISIBILITY_PUBLIC, NULL, 0);
+        send_create(&cs[4], GAME_RELAY, ROOM_VISIBILITY_PUBLIC, ROOM_TRANSPORT_TCP, NULL, 0);
         if (wait_skip(&cs[4], MSG_ROOM_JOINED)) {
             uint8_t hello[32] = "soak";
             client_send(&cs[4], MSG_GAME_IN, hello, sizeof hello);

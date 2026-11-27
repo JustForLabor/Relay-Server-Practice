@@ -11,7 +11,7 @@
 
 static void record(pong_log *l, const msg *m)
 {
-    if (m->len == 20 && m->p[0] == 0x01) { /* STATE */
+    if (m->len == 28 && m->p[0] == 0x01) { /* STATE */
         if (l->states < PONG_LOG_CAP) {
             l->tick[l->states] = wire_get_u32(m->p + 1);
             l->ball_x[l->states] = wire_get_u16(m->p + 9);
@@ -95,20 +95,28 @@ int pong_logs_agree(const pong_log *a, const pong_log *b)
     return common;
 }
 
-int room_list_has(const msg *list, uint32_t room_id, uint8_t *players, uint8_t *max)
+int room_list_index(const msg *list, uint32_t room_id, uint8_t *players, uint8_t *max,
+                    uint8_t *transport)
 {
     if (list->len < 3)
-        return 0;
+        return -1;
     uint8_t count = list->p[2];
-    for (int i = 0; i < count && 3 + 6 * (i + 1) <= list->len; i++) {
-        const uint8_t *e = list->p + 3 + 6 * i;
+    for (int i = 0; i < count && 3 + 7 * (i + 1) <= list->len; i++) {
+        const uint8_t *e = list->p + 3 + 7 * i;
         if (wire_get_u32(e) == room_id) {
             if (players != NULL)
                 *players = e[4];
             if (max != NULL)
                 *max = e[5];
-            return 1;
+            if (transport != NULL)
+                *transport = e[6];
+            return i;
         }
     }
-    return 0;
+    return -1;
+}
+
+int room_list_has(const msg *list, uint32_t room_id, uint8_t *players, uint8_t *max)
+{
+    return room_list_index(list, room_id, players, max, NULL) >= 0;
 }

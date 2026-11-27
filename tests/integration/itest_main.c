@@ -1,6 +1,6 @@
-/* itest_main.c - 서버를 --port 0으로 띄우고 시나리오 (a)–(m)을 돌린 뒤 SIGTERM으로 끝낸다.
+/* itest_main.c - 서버를 --port 0으로 띄우고 시나리오 (a)–(s)를 돌린 뒤 SIGTERM으로 끝낸다.
  *
- * (a)–(k)는 여기서 띄운 서버 하나에서 차례로 돈다. (l) · (m)은 옵션이 달라 자기 서버를 따로 띄운다.
+ * (l) · (m) 말고는 여기서 띄운 서버 하나에서 차례로 돈다. (l) · (m)은 옵션이 달라 자기 서버를 따로 띄운다.
  * 서버 stderr는 파일로 받아 마지막에 sanitizer 보고가 있는지 본다.
  *   사용: integration_test <relay-server 경로>
  */
@@ -24,8 +24,16 @@ static const scenario k_scenarios[] = {
     {"(g) Relay room of three", scenario_g_relay_three},
     {"(h) protocol violations cut only that connection", scenario_h_robustness},
     {"(i) slow reader over 64KB is cut", scenario_i_slow_reader},
-    {"(j) UDP bind: STATE over UDP, GOAL over TCP, mixed room", scenario_j_udp_bind},
+    {"(j) UDP room: STATE over UDP, GOAL over TCP", scenario_j_udp_bind},
     {"(k) bad datagrams, unknown token, other address ignored", scenario_k_udp_ignored},
+    {"(n) all five input policies finish TCP and UDP games with reliable feedback",
+     scenario_n_input_policies},
+    {"(o) UDP room refuses an unbound connection with UDP_REQUIRED", scenario_o_udp_required},
+    {"(p) QUICK_JOIN keeps transports apart, ROOM_LIST carries transport",
+     scenario_p_quick_join_transport},
+    {"(q) room transport decides STATE path and accepted GAME_IN path", scenario_q_room_transport},
+    {"(r) UDP PING answered over UDP only from the bound address", scenario_r_udp_ping},
+    {"(s) STATE input_wait_us/tick_late_us and feedback queue window", scenario_s_delay_fields},
     {"(l) --max-conns 3: 4th gets SERVER_FULL", scenario_l_max_conns},
     {"(m) --stats-interval 1 JSON line", scenario_m_stats},
 };

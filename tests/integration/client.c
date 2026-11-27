@@ -247,16 +247,25 @@ void send_u32(client *c, uint8_t type, uint32_t v)
     client_send(c, type, p, sizeof p);
 }
 
-void send_create(client *c, uint16_t game_id, uint8_t visibility, const uint8_t *settings,
-                 uint8_t settings_len)
+void send_create(client *c, uint16_t game_id, uint8_t visibility, uint8_t transport,
+                 const uint8_t *settings, uint8_t settings_len)
 {
-    uint8_t p[4 + 64];
+    uint8_t p[5 + 64];
     wire_put_u16(p, game_id);
     p[2] = visibility;
-    p[3] = settings_len;
+    p[3] = transport;
+    p[4] = settings_len;
     if (settings_len > 0)
-        memcpy(p + 4, settings, settings_len);
-    client_send(c, MSG_CREATE_ROOM, p, 4u + settings_len);
+        memcpy(p + 5, settings, settings_len);
+    client_send(c, MSG_CREATE_ROOM, p, 5u + settings_len);
+}
+
+void send_quick_join(client *c, uint16_t game_id, uint8_t transport)
+{
+    uint8_t p[3];
+    wire_put_u16(p, game_id);
+    p[2] = transport;
+    client_send(c, MSG_QUICK_JOIN, p, sizeof p);
 }
 
 void send_pong_input(client *c, uint8_t axis)
@@ -272,7 +281,7 @@ int client_expect_joined(client *c, room_info *ri)
     msg m;
     if (!client_wait_for(c, MSG_ROOM_JOINED, &m, T_LONG))
         return 0;
-    if (m.len < 17 || m.len != 17 + m.p[16]) {
+    if (m.len < 18 || m.len != 18 + m.p[17]) {
         fprintf(stderr, "client %u: ROOM_JOINED bad length %u\n", c->conn_id, m.len);
         return 0;
     }
@@ -281,9 +290,11 @@ int client_expect_joined(client *c, room_info *ri)
     ri->slot = m.p[6];
     ri->max_players = m.p[7];
     ri->visibility = m.p[8];
-    memcpy(ri->code, m.p + 9, ROOM_CODE_LEN);
-    ri->mask = m.p[15];
-    ri->settings_len = m.p[16];
-    memcpy(ri->settings, m.p + 17, ri->settings_len);
+    ri->transport = m.p[9];
+    memcpy(ri->code, m.p + 10, ROOM_CODE_LEN);
+    ri->mask = m.p[16];
+    ri->settings_len = m.p[17];
+    memcpy(ri->settings, m.p + 18, ri->settings_len);
+    c->input_udp = ri->transport == ROOM_TRANSPORT_UDP;
     return 1;
 }

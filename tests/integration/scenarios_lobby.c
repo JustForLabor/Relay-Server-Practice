@@ -54,15 +54,21 @@ void scenario_a_welcome_ping(void)
     REQUIRE(client_expect_error(&a, ERR_BAD_STATE));
     send_u16(&a, MSG_LIST_ROOMS, 99);
     REQUIRE(client_expect_error(&a, ERR_UNKNOWN_GAME));
-    send_u16(&a, MSG_QUICK_JOIN, 0);
+    send_quick_join(&a, 0, ROOM_TRANSPORT_TCP);
     REQUIRE(client_expect_error(&a, ERR_UNKNOWN_GAME));
     uint8_t one = 0;
-    send_create(&a, GAME_RELAY, 0, &one, 1); /* Relay는 규칙 값이 없다 */
+    send_create(&a, GAME_RELAY, 0, ROOM_TRANSPORT_TCP, &one, 1); /* Relay는 규칙 값이 없다 */
     REQUIRE(client_expect_error(&a, ERR_BAD_SETTINGS));
-    uint8_t bad_pong[25] = {0}; /* field_w 0: 범위 밖 */
-    send_create(&a, GAME_PONG, 0, bad_pong, sizeof bad_pong);
+    uint8_t bad_pong[26] = {0}; /* field_w 0: 범위 밖 */
+    send_create(&a, GAME_PONG, 0, ROOM_TRANSPORT_TCP, bad_pong, sizeof bad_pong);
     REQUIRE(client_expect_error(&a, ERR_BAD_SETTINGS));
-    send_create(&a, GAME_PONG, 0, bad_pong, 3); /* 길이가 0도 25도 아님 */
+    send_create(&a, GAME_PONG, 0, ROOM_TRANSPORT_TCP, bad_pong, 3); /* 길이가 0도 26도 아님 */
+    REQUIRE(client_expect_error(&a, ERR_BAD_SETTINGS));
+    fast_settings(bad_pong);
+    send_create(&a, GAME_PONG, 0, ROOM_TRANSPORT_TCP, bad_pong, 25); /* old settings format is rejected */
+    REQUIRE(client_expect_error(&a, ERR_BAD_SETTINGS));
+    bad_pong[25] = 5;
+    send_create(&a, GAME_PONG, 0, ROOM_TRANSPORT_TCP, bad_pong, sizeof bad_pong);
     REQUIRE(client_expect_error(&a, ERR_BAD_SETTINGS));
     send_u32(&a, MSG_JOIN_ROOM, 0x7FFFFFF0u);
     REQUIRE(client_expect_error(&a, ERR_ROOM_NOT_FOUND));
@@ -88,9 +94,10 @@ void scenario_c_private_code(void)
     room_info ra, rb;
     msg m;
     REQUIRE(client_connect(&a, 0) == 0);
-    send_create(&a, GAME_PONG, ROOM_VISIBILITY_PRIVATE, NULL, 0);
+    send_create(&a, GAME_PONG, ROOM_VISIBILITY_PRIVATE, ROOM_TRANSPORT_TCP, NULL, 0);
     REQUIRE(client_expect_joined(&a, &ra));
-    REQUIRE(ra.visibility == 1 && ra.slot == 0 && ra.mask == 0x01);
+    REQUIRE(ra.visibility == 1 && ra.transport == ROOM_TRANSPORT_TCP && ra.slot == 0 &&
+            ra.mask == 0x01);
     REQUIRE(code_ok(ra.code));
 
     /* 비공개 방은 목록에 나오지 않고 번호로도 들어갈 수 없다 */
@@ -149,14 +156,16 @@ void scenario_d_quick_join(void)
     msg m;
     REQUIRE(client_connect(&a, 0) == 0);
     REQUIRE(client_connect(&b, 0) == 0);
-    send_u16(&a, MSG_QUICK_JOIN, GAME_PONG);
+    send_quick_join(&a, GAME_PONG, ROOM_TRANSPORT_TCP);
     REQUIRE(client_expect_joined(&a, &ra));
     REQUIRE(ra.game_id == GAME_PONG && ra.visibility == 0 && ra.slot == 0);
-    REQUIRE(ra.settings_len == 25); /* 새로 만든 방은 서버 기본 규칙 값 */
-    send_u16(&b, MSG_QUICK_JOIN, GAME_PONG);
+    REQUIRE(ra.transport == ROOM_TRANSPORT_TCP);
+    REQUIRE(ra.settings_len == 26 && ra.settings[25] == 0);
+    send_quick_join(&b, GAME_PONG, ROOM_TRANSPORT_TCP);
     REQUIRE(client_expect_joined(&b, &rb));
     REQUIRE(rb.room_id == ra.room_id && rb.slot == 1 && rb.mask == 0x03);
-    REQUIRE(memcmp(rb.settings, ra.settings, 25) == 0);
+    REQUIRE(rb.transport == ROOM_TRANSPORT_TCP);
+    REQUIRE(memcmp(rb.settings, ra.settings, 26) == 0);
     REQUIRE(client_expect_u8(&a, MSG_PLAYER_JOINED, 1));
     REQUIRE(client_wait_for(&a, MSG_MATCH_START, &m, T_LONG) && wire_get_u32(m.p) == 0);
     REQUIRE(client_wait_for(&b, MSG_MATCH_START, &m, T_LONG) && wire_get_u32(m.p) == 0);
@@ -202,7 +211,23 @@ void scenario_h_robustness(void)
     expect_cut(&ok, s2c_game, sizeof s2c_game, "GAME_OUT from client not cut");
     const uint8_t wrong_len[] = {1, MSG_LIST_ROOMS, 0, 3, 0, 1, 0};
     expect_cut(&ok, wrong_len, sizeof wrong_len, "wrong length not cut");
-    const uint8_t create_mismatch[] = {1, MSG_CREATE_ROOM, 0, 5, 0, 1, 0, 0, 7};
+    /* CREATE_ROOM {Pong, 공개, TCP, settings_len 0}인데 len 6 */
+    const uint8_t create_mismatch[] = {1, MSG_CREATE_ROOM, 0, 6, 0, 1, 0, 0, 0, 7};
     expect_cut(&ok, create_mismatch, sizeof create_mismatch, "settings_len mismatch not cut");
+    /* 옛 형식(transport 없음) CREATE_ROOM {Pong, 공개, settings_len 0}: len 4는 최소 길이 5 미만 */
+    const uint8_t create_old[] = {1, MSG_CREATE_ROOM, 0, 4, 0, 1, 0, 0};
+    expect_cut(&ok, create_old, sizeof create_old, "old CREATE_ROOM without transport not cut");
+    const uint8_t quick_old[] = {1, MSG_QUICK_JOIN, 0, 2, 0, 1};
+    expect_cut(&ok, quick_old, sizeof quick_old, "old QUICK_JOIN without transport not cut");
+    /* transport는 0 · 1뿐이다. 2는 형식 위반으로 ERROR 없이 끊는다(5.3절) */
+    const uint8_t create_bad_transport[] = {1, MSG_CREATE_ROOM, 0, 5, 0, 1, 0, 2, 0};
+    expect_cut(&ok, create_bad_transport, sizeof create_bad_transport,
+               "CREATE_ROOM transport 2 not cut");
+    const uint8_t quick_bad_transport[] = {1, MSG_QUICK_JOIN, 0, 3, 0, 1, 2};
+    expect_cut(&ok, quick_bad_transport, sizeof quick_bad_transport,
+               "QUICK_JOIN transport 2 not cut");
+    const uint8_t create_bad_visibility[] = {1, MSG_CREATE_ROOM, 0, 5, 0, 1, 2, 0, 0};
+    expect_cut(&ok, create_bad_visibility, sizeof create_bad_visibility,
+               "CREATE_ROOM visibility 2 not cut");
     client_quit(&ok);
 }

@@ -7,7 +7,7 @@
 #define GAME_PONG 1
 #define GAME_RELAY 2
 
-/* a가 game의 공개 방을 만들고 b가 목록에서 보고 JOIN_ROOM으로 들어간다. 둘 다 MATCH_START까지. */
+/* a가 game의 공개 TCP 방을 만들고 b가 목록에서 보고 JOIN_ROOM으로 들어간다. 둘 다 MATCH_START까지. */
 static int make_pair(client *a, client *b, uint16_t game, const uint8_t *settings,
                      uint8_t settings_len, room_info *ra)
 {
@@ -15,22 +15,24 @@ static int make_pair(client *a, client *b, uint16_t game, const uint8_t *setting
     msg m;
     if (client_connect(a, 0) != 0 || client_connect(b, 0) != 0)
         return 0;
-    send_create(a, game, ROOM_VISIBILITY_PUBLIC, settings, settings_len);
-    if (!client_expect_joined(a, ra) || ra->slot != 0 || ra->mask != 0x01 || ra->visibility != 0)
+    send_create(a, game, ROOM_VISIBILITY_PUBLIC, ROOM_TRANSPORT_TCP, settings, settings_len);
+    if (!client_expect_joined(a, ra) || ra->slot != 0 || ra->mask != 0x01 || ra->visibility != 0 ||
+        ra->transport != ROOM_TRANSPORT_TCP)
         return 0;
     for (int i = 0; i < ROOM_CODE_LEN; i++) {
         if (ra->code[i] != 0) /* 공개 방 코드는 0으로 채운다 */
             return 0;
     }
-    uint8_t players = 0, max = 0;
+    uint8_t players = 0, max = 0, transport = 0xFF;
     send_u16(b, MSG_LIST_ROOMS, game);
     if (!client_wait_for(b, MSG_ROOM_LIST, &m, T_LONG) || wire_get_u16(m.p) != game ||
-        !room_list_has(&m, ra->room_id, &players, &max) || players != 1 ||
-        max != ra->max_players)
+        room_list_index(&m, ra->room_id, &players, &max, &transport) < 0 || players != 1 ||
+        max != ra->max_players || transport != ROOM_TRANSPORT_TCP)
         return 0;
     send_u32(b, MSG_JOIN_ROOM, ra->room_id);
     if (!client_expect_joined(b, &rb) || rb.room_id != ra->room_id || rb.slot != 1 ||
-        rb.mask != 0x03 || rb.settings_len != ra->settings_len ||
+        rb.mask != 0x03 || rb.transport != ROOM_TRANSPORT_TCP ||
+        rb.settings_len != ra->settings_len ||
         memcmp(rb.settings, ra->settings, ra->settings_len) != 0)
         return 0;
     if (!client_expect_u8(a, MSG_PLAYER_JOINED, 1))
@@ -47,7 +49,7 @@ void scenario_b_public_room_pong(void)
     client a, b, l;
     room_info ra;
     REQUIRE(make_pair(&a, &b, GAME_PONG, NULL, 0, &ra));
-    REQUIRE(ra.settings_len == 25 && ra.max_players == 2);
+    REQUIRE(ra.settings_len == 26 && ra.max_players == 2 && ra.settings[25] == 0);
 
     client *cs[2] = {&a, &b};
     pong_log logs[2];
@@ -73,22 +75,23 @@ void scenario_b_public_room_pong(void)
 }
 
 /* 빨리 끝나는 규칙: 공이 패들을 빗나가 첫 득점으로 끝난다(win_score 1). (j)도 쓴다. */
-void fast_settings(uint8_t s[25])
+void fast_settings(uint8_t s[26])
 {
     const uint16_t v[12] = {200, 150, 2, 10, 2, 1, 2, 4, 3, 4, 8, 0};
     for (int i = 0; i < 12; i++)
         wire_put_u16(s + 2 * i, v[i]);
     s[24] = 1;
+    s[25] = 0;
 }
 
 void scenario_e_rematch(void)
 {
     client a, b, l;
     room_info ra;
-    uint8_t s[25];
+    uint8_t s[26];
     fast_settings(s);
     REQUIRE(make_pair(&a, &b, GAME_PONG, s, sizeof s, &ra));
-    REQUIRE(ra.settings_len == 25 && memcmp(ra.settings, s, 25) == 0);
+    REQUIRE(ra.settings_len == 26 && memcmp(ra.settings, s, 26) == 0);
 
     client *cs[2] = {&a, &b};
     pong_log logs[2];
@@ -214,7 +217,7 @@ void scenario_i_slow_reader(void)
     msg m;
     REQUIRE(client_connect(&a, 0) == 0);
     REQUIRE(client_connect(&slow, 4096) == 0);
-    send_create(&a, GAME_RELAY, ROOM_VISIBILITY_PUBLIC, NULL, 0);
+    send_create(&a, GAME_RELAY, ROOM_VISIBILITY_PUBLIC, ROOM_TRANSPORT_TCP, NULL, 0);
     REQUIRE(client_expect_joined(&a, &ra));
     send_u32(&slow, MSG_JOIN_ROOM, ra.room_id);
     REQUIRE(client_expect_joined(&slow, &rs));

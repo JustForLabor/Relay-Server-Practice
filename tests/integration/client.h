@@ -29,6 +29,8 @@ typedef struct client {
     uint32_t udp_token;
     uint32_t seq;      /* Pong GAME_IN input_seq */
     uint32_t ping_seq; /* client_quit이 쓰는 PING 값 */
+    int input_udp;     /* 1이면 udp_pump가 입력을 UDP 묶음으로 보낸다. ROOM_JOINED의 transport로
+                        * 정해지고, 틀린 길을 시험할 때만 바꾼다 */
     msg welcome;
 } client;
 
@@ -75,14 +77,15 @@ void client_quit(client *c);
 /* 자주 쓰는 메시지 */
 void send_u16(client *c, uint8_t type, uint16_t v);
 void send_u32(client *c, uint8_t type, uint32_t v);
-void send_create(client *c, uint16_t game_id, uint8_t visibility, const uint8_t *settings,
-                 uint8_t settings_len);
+void send_create(client *c, uint16_t game_id, uint8_t visibility, uint8_t transport,
+                 const uint8_t *settings, uint8_t settings_len);
+void send_quick_join(client *c, uint16_t game_id, uint8_t transport);
 void send_pong_input(client *c, uint8_t axis);
 
 typedef struct room_info {
     uint32_t room_id;
     uint16_t game_id;
-    uint8_t slot, max_players, visibility, mask, settings_len;
+    uint8_t slot, max_players, visibility, transport, mask, settings_len;
     char code[ROOM_CODE_LEN];
     uint8_t settings[64];
 } room_info;
