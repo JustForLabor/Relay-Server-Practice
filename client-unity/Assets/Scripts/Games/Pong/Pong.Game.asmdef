@@ -3,7 +3,8 @@
     "rootNamespace": "Pong.Game",
     "references": [
         "Relay.Net",
-        "Relay.Lobby",
+        "Relay.UI",
+        "Relay.Session",
         "Pong.Protocol",
         "UnityEngine.UI",
         "Unity.InputSystem"

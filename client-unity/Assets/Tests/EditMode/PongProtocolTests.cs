@@ -10,7 +10,7 @@ namespace Relay.Tests
         [Test]
         public void DefaultSettings_MatchProtocolTable()
         {
-            // protocol.md 6.1절 표의 순서 · 기본값: u16 12개 + u8 1개, big-endian.
+            // protocol.md 6.1절 표의 순서 · 기본값: u16 12개 + u8 2개, big-endian.
             byte[] expected =
             {
                 0x03, 0x20, // field_w 800
@@ -26,11 +26,12 @@ namespace Relay.Tests
                 0x00, 0x08, // max_vy 8
                 0x00, 0x1E, // serve_wait_ticks 30
                 0x05,       // win_score 5
+                0x00,       // input_policy FIFO
             };
             var s = new PongSettings();
             Assert.IsNull(s.Validate());
             byte[] b = s.ToBytes();
-            Assert.AreEqual(25, b.Length);
+            Assert.AreEqual(26, b.Length);
             CollectionAssert.AreEqual(expected, b);
 
             var back = PongSettings.Parse(b);
@@ -51,16 +52,18 @@ namespace Relay.Tests
         [Test]
         public void State_DecodesProtocolExample()
         {
-            // protocol.md 6.1절 "바이트 예시"의 STATE 프레임 그대로.
+            // protocol.md 6.1절 "바이트 예시"의 STATE 프레임 그대로(28바이트: 서버 대기 21,500µs, 진행 지연 120µs).
             byte[] frame =
             {
-                0x01, 0xC0, 0x00, 0x14,
+                0x01, 0xC0, 0x00, 0x1C,
                 0x01,
                 0x00, 0x00, 0x00, 0x78,
                 0x00, 0x00, 0x00, 0x29,
                 0x01, 0x90, 0x01, 0x2C,
                 0x01, 0x2C, 0x00, 0xFA,
                 0x01, 0x00, 0x01,
+                0x00, 0x00, 0x53, 0xFC,
+                0x00, 0x00, 0x00, 0x78,
             };
             var got = new List<Frame>();
             new FrameDecoder().Push(frame, 0, frame.Length, got.Add);
@@ -77,7 +80,12 @@ namespace Relay.Tests
             Assert.AreEqual(1, s.Score0);
             Assert.AreEqual(0, s.Score1);
             Assert.AreEqual(PongIds.PhasePlay, s.Phase);
+            Assert.AreEqual(21500u, s.InputWaitUs);
+            Assert.AreEqual(120u, s.TickLateUs);
+            Assert.AreEqual(PongIds.StateLength, got[0].Payload.Length);
             CollectionAssert.AreEqual(got[0].Payload, s.ToGameOut());
+            Assert.Throws<ProtocolException>(() => PongState.Parse(Trim(got[0].Payload, 8)), "old 20-byte STATE is rejected");
+            Assert.Throws<ProtocolException>(() => PongState.Parse(Trim(got[0].Payload, 1)));
         }
 
         [Test]
@@ -97,6 +105,13 @@ namespace Relay.Tests
             Assert.AreEqual(3, g.Score1);
             Assert.Throws<ProtocolException>(() => PongGoal.Parse(new byte[] { 0x02, 1, 0 }));
             Assert.Throws<ProtocolException>(() => PongState.Parse(new byte[] { 0x02, 1, 0, 3 }));
+        }
+
+        private static byte[] Trim(byte[] bytes, int remove)
+        {
+            var shorter = new byte[bytes.Length - remove];
+            System.Array.Copy(bytes, shorter, shorter.Length);
+            return shorter;
         }
 
         [Test]

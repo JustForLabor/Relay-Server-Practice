@@ -9,11 +9,13 @@ namespace Pong.Protocol
     {
         public const ushort GameId = 1;
         public const int TickHz = 30;
-        public const int SettingsLength = 25;
+        public const int SettingsLength = 26;
 
         public const byte OutState = 0x01;
         public const byte OutGoal = 0x02;
-        public const int StateLength = 20;
+        public const byte OutInputFeedback = 0x03;
+        public const int FeedbackLength = 38;
+        public const int StateLength = 28;
         public const int GoalLength = 4;
 
         public const byte AxisNone = 0;
@@ -25,7 +27,7 @@ namespace Pong.Protocol
     }
 
     /// <summary>
-    /// 방 규칙 값 13개(6.1절 표). 이름 · 순서 · 기본값은 표와 같다. 필드 이름을 표 그대로 두어
+    /// 방 규칙 값 14개(6.1절 표). 이름 · 순서 · 기본값은 표와 같다. 필드 이름을 표 그대로 두어
     /// 문서 · 서버(pong_settings) · Inspector에서 같은 이름으로 찾을 수 있게 했다.
     /// </summary>
     public sealed class PongSettings
@@ -43,6 +45,7 @@ namespace Pong.Protocol
         public int max_vy = 8;
         public int serve_wait_ticks = 30;
         public int win_score = 5;
+        public int input_policy = 0;
 
         public PongSettings Clone() => (PongSettings)MemberwiseClone();
 
@@ -65,14 +68,15 @@ namespace Pong.Protocol
                 ?? Check("serve_vx", serve_vx, 1, max_vx)
                 ?? Check("serve_vy", serve_vy, 0, max_vy)
                 ?? Check("serve_wait_ticks", serve_wait_ticks, 0, 300)
-                ?? Check("win_score", win_score, 1, 21);
+                ?? Check("win_score", win_score, 1, 21)
+                ?? Check("input_policy", input_policy, 0, 4);
         }
 
         private static string Check(string name, int v, int lo, int hi) =>
             v >= lo && v <= hi ? null : $"{name} {v} ({lo}-{hi})";
 
         /// <summary>
-        /// 25바이트(u16 12개 + u8 1개, big-endian). 형에 담기지 않는 값은 잘라 넣지 않고 그대로 맞춰 넣는다:
+        /// 26바이트(u16 12개 + u8 2개, big-endian). 형에 담기지 않는 값은 잘라 넣지 않고 그대로 맞춰 넣는다:
         /// 범위 검사는 서버가 하며(BAD_SETTINGS), 범위 밖 값을 보내 오류를 확인하는 테스트도 이 경로를 쓴다.
         /// </summary>
         public byte[] ToBytes()
@@ -81,10 +85,10 @@ namespace Pong.Protocol
                 .U16((ushort)field_w).U16((ushort)field_h).U16((ushort)paddle_w).U16((ushort)paddle_h)
                 .U16((ushort)paddle_inset).U16((ushort)paddle_speed).U16((ushort)ball_size)
                 .U16((ushort)serve_vx).U16((ushort)serve_vy).U16((ushort)max_vx).U16((ushort)max_vy)
-                .U16((ushort)serve_wait_ticks).U8((byte)win_score).Done();
+                .U16((ushort)serve_wait_ticks).U8((byte)win_score).U8((byte)input_policy).Done();
         }
 
-        /// <summary>ROOM_JOINED의 settings를 읽는다. 0바이트는 명세상 서버 기본값이다(서버는 항상 25바이트를 보낸다).</summary>
+        /// <summary>ROOM_JOINED의 settings를 읽는다. 0바이트는 서버 기본값, 25바이트 구형 형식은 거부한다.</summary>
         public static PongSettings Parse(byte[] b)
         {
             if (b == null || b.Length == 0)
@@ -97,18 +101,89 @@ namespace Pong.Protocol
                 field_w = r.U16(), field_h = r.U16(), paddle_w = r.U16(), paddle_h = r.U16(),
                 paddle_inset = r.U16(), paddle_speed = r.U16(), ball_size = r.U16(),
                 serve_vx = r.U16(), serve_vy = r.U16(), max_vx = r.U16(), max_vy = r.U16(),
-                serve_wait_ticks = r.U16(), win_score = r.U8(),
+                serve_wait_ticks = r.U16(), win_score = r.U8(), input_policy = r.U8(),
             };
             r.End("pong settings");
+            string bad = s.Validate();
+            if (bad != null)
+                throw new ProtocolException("invalid pong settings: " + bad);
             return s;
         }
 
         public override string ToString() =>
             $"field {field_w}x{field_h} paddle {paddle_w}x{paddle_h} inset {paddle_inset} speed {paddle_speed} " +
-            $"ball {ball_size} serve {serve_vx},{serve_vy} max {max_vx},{max_vy} wait {serve_wait_ticks} win {win_score}";
+            $"ball {ball_size} serve {serve_vx},{serve_vy} max {max_vx},{max_vy} wait {serve_wait_ticks} win {win_score} policy {PongPolicies.Name(input_policy)}";
     }
 
-    /// <summary>GAME_OUT STATE(종류 0x01, 20바이트). 좌표는 서버 좌표(원점 왼쪽 위, y 아래로 증가).</summary>
+    public static class PongPolicies
+    {
+        public static readonly string[] Names = { "FIFO", "CatchUp", "Deadline", "BudgetBurst", "Adaptive" };
+        public static string Name(int policy) => policy >= 0 && policy < Names.Length ? Names[policy] : "Unknown";
+
+        public static bool TryParse(string text, out int policy)
+        {
+            if (int.TryParse(text, out policy) && policy >= 0 && policy < Names.Length)
+                return true;
+            for (int i = 0; i < Names.Length; i++)
+                if (string.Equals(text, Names[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    policy = i;
+                    return true;
+                }
+            policy = 0;
+            return false;
+        }
+    }
+
+    /// <summary>신뢰 TCP INPUT_FEEDBACK(38바이트). 이동 거리에서 추정하지 않은 실제 서버 누계와 직전 피드백 뒤 구간의 큐 길이 통계.</summary>
+    public struct PongFeedback
+    {
+        public uint Tick, LastReceivedSeq, AppliedTotal, RepeatedTotal, ExtraTotal, LateDroppedTotal, OverflowDroppedTotal;
+        public byte QueueDepth;
+        /// <summary>구간에 든 진행 수. 직전 피드백 다음 진행부터 이번 진행까지(첫 피드백은 경기 시작부터).</summary>
+        public byte WindowTicks;
+        /// <summary>구간 매 진행의 소비 후 큐 길이 합(서버에서 u16 상한으로 자름).</summary>
+        public ushort QueueDepthSum;
+        /// <summary>구간 매 진행의 소비 후 큐 길이 최댓값.</summary>
+        public byte QueueDepthMax;
+        /// <summary>Budget burst 정책에서 큐가 비어 패들을 멈춘 진행 수(경기 시작부터). 다른 정책은 빈 진행이 Repeated라 0.</summary>
+        public uint StoppedTotal;
+
+        /// <summary>구간 평균 큐 길이. 구간에 진행이 없으면 값이 없으므로 NaN.</summary>
+        public double QueueWindowMean => WindowTicks == 0 ? double.NaN : (double)QueueDepthSum / WindowTicks;
+
+        public static PongFeedback Parse(byte[] payload)
+        {
+            var r = new PayloadReader(payload);
+            if (r.U8() != PongIds.OutInputFeedback)
+                throw new ProtocolException("not INPUT_FEEDBACK");
+            var f = new PongFeedback
+            {
+                Tick = r.U32(), QueueDepth = r.U8(), LastReceivedSeq = r.U32(),
+                AppliedTotal = r.U32(), RepeatedTotal = r.U32(), ExtraTotal = r.U32(),
+                LateDroppedTotal = r.U32(), OverflowDroppedTotal = r.U32(),
+                WindowTicks = r.U8(), QueueDepthSum = r.U16(), QueueDepthMax = r.U8(), StoppedTotal = r.U32(),
+            };
+            r.End("INPUT_FEEDBACK");
+            if (f.QueueDepth > 4)
+                throw new ProtocolException("INPUT_FEEDBACK queue depth > 4");
+            if (f.QueueDepthMax > 4)
+                throw new ProtocolException("INPUT_FEEDBACK queue depth max > 4");
+            return f;
+        }
+
+        public byte[] ToGameOut()
+        {
+            return new PayloadWriter(PongIds.FeedbackLength).U8(PongIds.OutInputFeedback).U32(Tick).U8(QueueDepth)
+                .U32(LastReceivedSeq).U32(AppliedTotal).U32(RepeatedTotal).U32(ExtraTotal).U32(LateDroppedTotal)
+                .U32(OverflowDroppedTotal).U8(WindowTicks).U16(QueueDepthSum).U8(QueueDepthMax).U32(StoppedTotal).Done();
+        }
+    }
+
+    /// <summary>
+    /// GAME_OUT STATE(종류 0x01, 28바이트). 좌표는 서버 좌표(원점 왼쪽 위, y 아래로 증가).
+    /// InputWaitUs · TickLateUs는 서버 단조 시계로 잰 구간이라 클라이언트 시계와 맞출 필요가 없다(6.1절 지연 분해용 값).
+    /// </summary>
     public struct PongState
     {
         public uint Tick;
@@ -120,6 +195,10 @@ namespace Pong.Protocol
         public int Score0;
         public int Score1;
         public byte Phase;
+        /// <summary>LastInputSeq 입력이 서버에 도착한 뒤 이 진행에서 소비되기까지(µs). LastInputSeq가 0이면 0.</summary>
+        public uint InputWaitUs;
+        /// <summary>이 진행이 예정 시각보다 늦게 시작한 시간(µs).</summary>
+        public uint TickLateUs;
 
         public int PaddleY(int slot) => slot == 0 ? Paddle0Y : Paddle1Y;
 
@@ -133,6 +212,7 @@ namespace Pong.Protocol
                 Tick = r.U32(), LastInputSeq = r.U32(),
                 BallX = r.U16(), BallY = r.U16(), Paddle0Y = r.U16(), Paddle1Y = r.U16(),
                 Score0 = r.U8(), Score1 = r.U8(), Phase = r.U8(),
+                InputWaitUs = r.U32(), TickLateUs = r.U32(),
             };
             r.End("STATE");
             return s;
@@ -142,7 +222,7 @@ namespace Pong.Protocol
         {
             return new PayloadWriter(PongIds.StateLength).U8(PongIds.OutState).U32(Tick).U32(LastInputSeq)
                 .U16((ushort)BallX).U16((ushort)BallY).U16((ushort)Paddle0Y).U16((ushort)Paddle1Y)
-                .U8((byte)Score0).U8((byte)Score1).U8(Phase).Done();
+                .U8((byte)Score0).U8((byte)Score1).U8(Phase).U32(InputWaitUs).U32(TickLateUs).Done();
         }
     }
 
@@ -207,9 +287,8 @@ namespace Pong.Protocol
     }
 
     /// <summary>
-    /// 최근 입력 4개(input_seq, axis). UDP는 데이터그램이 사라질 수 있어 매번 방금 입력과 직전 3개를
+    /// 최근 입력 4개(input_seq, axis). UDP 방은 데이터그램이 사라질 수 있어 매번 방금 입력과 직전 3개를
     /// 묶음 형식으로 보낸다(6.1절 · 7장). 서버는 이미 받은 번호를 버리므로 겹쳐 보내도 한 번만 쓰인다.
-    /// TCP로 보낸 입력도 넣어 둔다: 경기 중에 UDP가 묶이면 첫 묶음부터 직전 입력을 함께 싣는다.
     /// </summary>
     public sealed class PongInputHistory
     {
