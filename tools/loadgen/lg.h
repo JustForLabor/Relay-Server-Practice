@@ -38,6 +38,7 @@ typedef struct config {
     uint32_t seed;
     uint8_t win_score;
     uint8_t input_policy;
+    uint8_t phase_spread; /* 1이면 경기마다 첫 입력을 [0, 한 진행) 안에서 봇마다 다르게 미룬다 */
 } config;
 
 enum bot_state {
@@ -95,6 +96,10 @@ typedef struct bot {
     uint32_t last_reflected; /* largest observed STATE acknowledgement, not an execution count */
     uint64_t sent_ns[SEQ_RING];
     uint8_t axis[SEQ_RING];
+    /* 누적 확인 응답 시간의 봇별 요약(측정 구간): 개수 · 합 · 제곱합 · 최대. 경기가 바뀌어도 이어 쌓는다.
+     * 방(봇 둘) 단위로 다시 뽑아 회차 안 흩어짐을 볼 때 쓴다. */
+    uint64_t cum_n, cum_max_ns;
+    double cum_sum_ms, cum_sumsq_ms2;
 
     int64_t last_tick;   /* 받아들인 마지막 STATE tick. 경기 시작 때 start_tick − 1 */
     uint64_t last_state; /* 받아들인 마지막 STATE 도착 시각, 0이면 아직 없음 */
@@ -122,13 +127,18 @@ typedef struct stats {
     hist send_lag_all;
     /* 측정 구간만 */
     uint64_t inputs_sent, inputs_sent_udp, states_rx, states_rx_udp, states_ok, ticks_skipped,
-        states_reordered, ack_sequence_skips, ack_observations, latency_untracked, pings_sent, pongs_rx,
-        pings_sent_udp, pongs_rx_udp;
+        states_reordered, ack_sequence_skips, ack_observations, latency_untracked,
+        latency_cum_untracked, pings_sent, pongs_rx, pings_sent_udp, pongs_rx_udp;
+    /* lat: 정확한 번호 응답 시간. STATE가 명시한 번호 하나만 표본이다(서버 대기 분해의 기준).
+     * lat_cum: 누적 확인 응답 시간. 확인 번호가 a에서 b로 늘면 a+1..b 모두가 표본이다: 그 입력의 결과
+     * (반영 또는 폐기)가 처음 보인 STATE까지. 건너뛴 번호도 들어가 정책끼리 같은 규칙의 표본이 된다.
+     * outside: 정확한 번호 표본마다 응답 시간 - input_wait(서버 밖 몫: 네트워크 + 도구). */
     /* input_wait: 입력 지연 표본과 같은 STATE의 input_wait_us(서버 안에서 기다린 몫).
      * input_queue · input_align: 같은 표본의 대기를 나눈 값. 큐 대기 = 놓친 진행 수
      * floor((input_wait_us - tick_late_us) / 진행 간격) x 진행 간격, 진행 맞춤 대기 = 나머지.
      * tick_late: 받아들인 STATE마다 tick_late_us(서버가 진행을 늦게 시작한 몫). protocol.md 6.1절 */
-    hist lat, interval, rtt, send_lag, input_wait, input_align, input_queue, tick_late;
+    hist lat, lat_cum, outside, interval, rtt, send_lag, input_wait, input_align, input_queue,
+        tick_late;
     uint64_t feedback_samples, feedback_intervals, queue_depth_sum, queue_depth_max;
     /* 피드백의 큐 길이 구간(직전 피드백 뒤 매 진행): 진행 수 · 합 · 최댓값의 측정 구간 합 */
     uint64_t queue_window_ticks, queue_window_sum, queue_window_max;

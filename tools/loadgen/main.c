@@ -2,6 +2,9 @@
  *
  *   loadgen --bots N [--host H] [--port P] [--mode tcp|udp] [--duration S] [--ramp S]
  *           [--warmup S] [--out result.json] [--seed X] [--win-score W] [--input-policy 0..4]
+ *           [--phase-spread]
+ *
+ * --phase-spread: 경기마다 첫 입력을 [0, 한 진행) 안에서 봇마다 다르게 미룬다(bot.c begin_match).
  *
  * 시간 구간: 시작 → ramp(접속을 고르게 나눠 엶) → warmup(마지막 짝이 경기에 들어감)
  * → duration(측정 구간). 지연 · 간격 · 개수는 측정 구간 것만 센다. 접속 · 경기 수는 전체.
@@ -51,7 +54,7 @@ static void usage(void)
 {
     fprintf(stderr, "usage: loadgen --bots N [--host H] [--port P] [--mode tcp|udp] [--duration S]\n"
                     "               [--ramp S] [--warmup S] [--out FILE] [--seed X] [--win-score W]\n"
-                    "               [--input-policy 0..4] (default 0 FIFO)\n");
+                    "               [--input-policy 0..4] (default 0 FIFO) [--phase-spread]\n");
 }
 
 static int parse_num(const char *s, double lo, double hi, double *out)
@@ -79,6 +82,11 @@ static int parse_args(int argc, char **argv, config *c)
     c->input_policy = 0;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i];
+        /* 값이 없는 옵션 */
+        if (strcmp(k, "--phase-spread") == 0) {
+            c->phase_spread = 1;
+            continue;
+        }
         const char *a = i + 1 < argc ? argv[i + 1] : NULL;
         if (a == NULL)
             return -1;
@@ -247,12 +255,13 @@ int main(int argc, char **argv)
     double cs = g.measuring ? cpu_s(&ru1.ru_stime) - cpu_s(&ru0.ru_stime) : 0.0;
     int rc = report_write(g.cfg.out, window, cu, cs, ru1.ru_maxrss, loops, fired);
     fprintf(stderr,
-            "loadgen: bots=%u policy=%u ok=%llu fail=%llu matches=%llu states=%llu lat_p50=%.1fms "
-            "lat_p99=%.1fms rtt_p50=%.2fms tool_cpu=%.0f%% -> %s\n",
+            "loadgen: bots=%u policy=%u ok=%llu fail=%llu matches=%llu states=%llu lat_cum_p50=%.1fms "
+            "lat_cum_p99=%.1fms lat_exact_p50=%.1fms rtt_p50=%.2fms tool_cpu=%.0f%% -> %s\n",
             g.cfg.bots, (unsigned)g.cfg.input_policy,
             (unsigned long long)g.st.conn_ok, (unsigned long long)g.st.conn_fail,
             (unsigned long long)g.st.matches_started, (unsigned long long)g.st.states_rx,
-            hist_quantile_ms(&g.st.lat, 0.5), hist_quantile_ms(&g.st.lat, 0.99),
+            hist_quantile_ms(&g.st.lat_cum, 0.5), hist_quantile_ms(&g.st.lat_cum, 0.99),
+            hist_quantile_ms(&g.st.lat, 0.5),
             hist_quantile_ms(&g.st.rtt, 0.5), window > 0 ? 100.0 * (cu + cs) / window : 0.0,
             g.cfg.out);
     free(g.bots);

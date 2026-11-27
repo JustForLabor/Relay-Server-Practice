@@ -230,6 +230,28 @@ static void send_inputs(bot *b, uint64_t now)
         timer_push(b->input_at, b->idx, T_INPUT);
 }
 
+/* 누적 확인 응답 시간: 확인 번호가 last_reflected에서 reflected로 늘면 그 사이 번호(last_reflected + 1
+ * 부터 reflected까지)는 모두 이 STATE에서 결과(반영 또는 폐기)가 처음 보인 입력이다. 번호마다 보낸
+ * 때부터 지금까지를 표본으로 넣는다. 한 진행에 둘을 쓴 입력, 버린 입력, 잃은 STATE의 입력도 표본이 되어
+ * 정책끼리 같은 규칙으로 고른 표본이 된다. 링(SEQ_RING) 밖으로 밀린 번호는 보낸 시각이 없어 세기만 한다. */
+static void cum_latency(bot *b, uint32_t reflected, uint64_t now)
+{
+    for (uint32_t s = b->last_reflected + 1; s <= reflected; s++) {
+        if (b->seq - s >= SEQ_RING) {
+            g.st.latency_cum_untracked++;
+            continue;
+        }
+        uint64_t ns = now - b->sent_ns[s % SEQ_RING];
+        double ms = (double)ns / 1e6;
+        hist_add(&g.st.lat_cum, ns);
+        b->cum_n++;
+        b->cum_sum_ms += ms;
+        b->cum_sumsq_ms2 += ms * ms;
+        if (ns > b->cum_max_ns)
+            b->cum_max_ns = ns;
+    }
+}
+
 static void on_state(bot *b, const uint8_t *p, int via_udp, uint64_t now)
 {
     if (b->state != B_PLAYING)
@@ -255,17 +277,21 @@ static void on_state(bot *b, const uint8_t *p, int via_udp, uint64_t now)
     paddle_error(b, b->last_tick, tick, b->last_reflected, get_u16(p + (b->slot ? 15 : 13)));
     b->last_tick = tick;
     b->last_state = now;
-    /* Sample only the explicitly acknowledged sequence. Gaps mean no observed
-     * acknowledgement, NOT dropped or unexecuted inputs (catchup/STATE loss also skip). */
+    /* 정확한 번호 표본(lat): STATE가 명시한 번호 하나만. 건너뛴 번호는 표본이 없다(한 진행에 둘 쓰기 ·
+     * 버림 · 잃은 STATE). 서버 대기(input_wait)가 이 번호의 것이라 분해는 이 표본으로 한다.
+     * 건너뛴 번호까지 넣은 표본은 cum_latency(lat_cum)이고, 정책 비교의 주 지표다. */
     if (reflected > b->last_reflected) {
         if (m) {
             g.st.ack_sequence_skips += reflected - b->last_reflected - 1;
             g.st.ack_observations++;
+            cum_latency(b, reflected, now);
             if (b->seq - reflected < SEQ_RING) {
-                hist_add(&g.st.lat, now - b->sent_ns[reflected % SEQ_RING]);
+                uint64_t lat_ns = now - b->sent_ns[reflected % SEQ_RING];
+                hist_add(&g.st.lat, lat_ns);
                 /* 같은 표본의 서버 안 몫: 응답 시간 − 이 값 = 서버 밖(네트워크 + 도구) */
                 uint64_t wait_ns = (uint64_t)get_u32(p + PONG_STATE_WAIT_AT) * 1000u;
                 hist_add(&g.st.input_wait, wait_ns);
+                hist_add(&g.st.outside, lat_ns > wait_ns ? lat_ns - wait_ns : 0);
                 /* 대기 나누기: 도착 뒤 놓친 진행 수 x 진행 간격이 큐 대기,
                  * 나머지(다음 진행 경계까지 + 그 진행의 늦음)가 진행 맞춤 대기 */
                 uint64_t late_ns = (uint64_t)get_u32(p + PONG_STATE_LATE_AT) * 1000u;
@@ -311,7 +337,12 @@ static void begin_match(bot *b, uint32_t start_tick, uint64_t now)
     b->ball_x = SETTINGS_U16[0] / 2; /* 시작 상태: 공은 가운데(6.1절) */
     b->incoming = 0;
     b->my_y = SETTINGS_U16[1] / 2; /* 시작 상태: 패들은 가운데(6.1절). 패들 위치 오차의 첫 기준 */
+    /* 위상 흩기(--phase-spread): 첫 입력을 [0, 한 진행) 안에서 봇마다 다르게 미룬다. 미루지 않으면 모든
+     * 봇의 입력이 진행 경계 뒤 (RTT mod 진행 간격)에 도착해 서버 대기가 RTT 한 값에 묶인다.
+     * 6.1절의 "MATCH_START + n × 1000/30ms"에서 벗어나는 실험 제어라 기본은 끈다. */
     b->input_at = now;
+    if (g.cfg.phase_spread)
+        b->input_at += rng_next(b) % (1000000000u / TICK_HZ);
     send_inputs(b, now);
 }
 

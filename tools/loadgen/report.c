@@ -40,10 +40,10 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     fprintf(f,
             "{\n  \"config\":{\"host\":\"%s\",\"port\":%u,\"bots\":%u,\"mode\":\"%s\","
             "\"duration_s\":%.1f,\"ramp_s\":%.1f,\"warmup_s\":%.1f,\"seed\":%u,\"win_score\":%u,"
-            "\"input_policy\":%u,\"tick_hz\":%d},\n",
+            "\"input_policy\":%u,\"phase_spread\":%u,\"tick_hz\":%d},\n",
             c->host, (unsigned)c->port, c->bots, c->mode == MODE_UDP ? "udp" : "tcp",
             c->duration_s, c->ramp_s, c->warmup_s, c->seed, (unsigned)c->win_score,
-            (unsigned)c->input_policy, TICK_HZ);
+            (unsigned)c->input_policy, (unsigned)c->phase_spread, TICK_HZ);
     fprintf(f, "  \"window_s\":%.3f,\"window_unix_ms\":[%llu,%llu],\n", window_s,
             (unsigned long long)g.win_unix_ms[0], (unsigned long long)g.win_unix_ms[1]);
     fprintf(f, "  \"connect\":{\"ok\":%llu,\"fail\":%llu,\"fail_reasons\":",
@@ -76,18 +76,23 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
             "  \"window\":{\"inputs_sent\":%llu,\"inputs_sent_udp\":%llu,\"states_rx\":%llu,"
             "\"states_rx_udp\":%llu,\"states_accepted\":%llu,\"ticks_skipped\":%llu,"
             "\"tick_skip_ratio\":%s,\"states_reordered\":%llu,\"ack_sequence_skips\":%llu,"
-            "\"ack_observations\":%llu,\"latency_untracked\":%llu,\"pings_sent\":%llu,\"pongs_rx\":%llu,"
-            "\"pings_sent_udp\":%llu,\"pongs_rx_udp\":%llu}",
+            "\"ack_observations\":%llu,\"latency_untracked\":%llu,\"latency_cum_untracked\":%llu,"
+            "\"pings_sent\":%llu,\"pongs_rx\":%llu,\"pings_sent_udp\":%llu,\"pongs_rx_udp\":%llu}",
             (unsigned long long)s->inputs_sent, (unsigned long long)s->inputs_sent_udp,
             (unsigned long long)s->states_rx, (unsigned long long)s->states_rx_udp,
             (unsigned long long)s->states_ok, (unsigned long long)s->ticks_skipped,
             tick_skip_ratio,
             (unsigned long long)s->states_reordered, (unsigned long long)s->ack_sequence_skips,
             (unsigned long long)s->ack_observations,
-            (unsigned long long)s->latency_untracked, (unsigned long long)s->pings_sent,
+            (unsigned long long)s->latency_untracked, (unsigned long long)s->latency_cum_untracked,
+            (unsigned long long)s->pings_sent,
             (unsigned long long)s->pongs_rx, (unsigned long long)s->pings_sent_udp,
             (unsigned long long)s->pongs_rx_udp);
-    fputs(",\n  \"measurement_notes\":{\"input_latency\":\"monotonic send/enqueue to first STATE explicitly acknowledging that sequence; not one-way or render latency\","
+    fputs(",\n  \"measurement_notes\":{\"input_latency\":\"exact-sequence samples: monotonic send/enqueue to first STATE explicitly acknowledging that sequence; not one-way or render latency. Skipped sequences have no sample, so use input_latency_cum to compare policies\","
+          "\"input_latency_cum\":\"cumulative-acknowledgement samples (primary): when the acknowledged sequence advances from a to b, every sequence a+1..b gets a sample from its send/enqueue to this STATE, the first STATE showing its outcome (applied or dropped); sequences older than the ring are counted in latency_cum_untracked\","
+          "\"input_outside\":\"per exact-sequence sample, input_latency minus input_wait (network plus tool); clamped at 0\","
+          "\"per_bot_latency_cum\":\"one array per bot in bot index order (bots 2k and 2k+1 share a room): [count, sum_ms, sumsq_ms2, max_ms] of that bot's input_latency_cum samples\","
+          "\"phase_spread\":\"1: each bot delays its first input of a match by a per-bot uniform offset in [0, one tick); an experiment control outside the protocol's MATCH_START + n/30 s schedule\","
           "\"ack_sequence_skips\":\"sequence gaps between observed acknowledgements; not dropped/unexecuted inputs\","
           "\"feedback\":\"counter deltas only between two feedback samples within measurement window; excludes unsampled tails\","
           "\"adaptive\":\"simplified queue control, not prediction-clock synchronization\","
@@ -132,6 +137,8 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
             (unsigned long long)s->paddle_err_nonzero, (unsigned long long)s->paddle_err_sum_px,
             (unsigned long long)s->paddle_err_max_px, (unsigned long long)s->paddle_err_stale_ack);
     hist_field(f, "input_latency_ms", &s->lat);
+    hist_field(f, "input_latency_cum_ms", &s->lat_cum);
+    hist_field(f, "input_outside_ms", &s->outside);
     hist_field(f, "state_interval_ms", &s->interval);
     hist_field(f, "input_wait_ms", &s->input_wait);
     hist_field(f, "input_align_ms", &s->input_align);
@@ -140,6 +147,14 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     hist_field(f, "rtt_ms", &s->rtt);
     hist_field(f, "input_send_lag_ms", &s->send_lag);
     hist_field(f, "input_send_lag_all_ms", &s->send_lag_all);
+    /* 봇별 누적 확인 응답 요약: [개수, 합 ms, 제곱합 ms², 최대 ms]. 봇 번호 순서, 2k와 2k+1이 한 방 */
+    fputs(",\n  \"per_bot_latency_cum\":[", f);
+    for (uint32_t i = 0; g.bots != NULL && i < c->bots; i++) {
+        const bot *b = &g.bots[i];
+        fprintf(f, "%s[%llu,%.6f,%.6f,%.3f]", i ? "," : "", (unsigned long long)b->cum_n,
+                b->cum_sum_ms, b->cum_sumsq_ms2, (double)b->cum_max_ns / 1e6);
+    }
+    fputc(']', f);
     fprintf(f,
             ",\n  \"tool\":{\"cpu_user_s\":%.3f,\"cpu_sys_s\":%.3f,\"cpu_util\":%.4f,"
             "\"max_rss_kb\":%ld,\"loop_iterations\":%llu,\"timers_fired\":%llu}\n}\n",

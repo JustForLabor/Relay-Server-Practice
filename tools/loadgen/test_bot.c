@@ -285,6 +285,87 @@ static void test_paddle_error(void)
     g.measuring = 0;
 }
 
+static int close_to(double a, double b) { return a > b - 0.001 && a < b + 0.001; }
+
+/* 누적 확인 응답: 확인 번호가 2에서 5로 뛰면 3 · 4 · 5가 모두 표본(3개)이고, 정확한 번호 표본은
+ * 5 하나다. 봇별 요약(개수 · 합 · 제곱합 · 최대)도 같은 표본으로 쌓인다. 측정 구간 밖과 같은 확인
+ * 번호는 표본이 아니고, 링 밖으로 밀린 번호는 세기만 한다. */
+static void test_cumulative_ack_latency(void)
+{
+    bot b = {0}; b.state = B_PLAYING; b.seq = 5; b.last_reflected = 2; b.last_tick = -1;
+    b.sent_ns[3] = clock_ns - 90000000; b.sent_ns[4] = clock_ns - 60000000;
+    b.sent_ns[5] = clock_ns - 30000000;
+    uint64_t cum = g.st.lat_cum.count, exact = g.st.lat.count, outside = g.st.outside.count;
+    uint64_t untracked = g.st.latency_cum_untracked;
+    double cum_sum = g.st.lat_cum.sum_ms, exact_sum = g.st.lat.sum_ms;
+    double outside_sum = g.st.outside.sum_ms;
+    uint8_t state[PONG_STATE_LEN] = {PONG_STATE};
+    put_u32(state + 1, 0); put_u32(state + 5, 5); put_u32(state + PONG_STATE_WAIT_AT, 10000);
+    g.measuring = 1;
+    bot_on_msg(&b, P_GAME_OUT, state, sizeof state, 0);
+    assert(g.st.lat_cum.count == cum + 3 && g.st.lat.count == exact + 1);
+    assert(close_to(g.st.lat_cum.sum_ms - cum_sum, 90.0 + 60.0 + 30.0));
+    assert(close_to(g.st.lat.sum_ms - exact_sum, 30.0));
+    /* 서버 밖 = 정확한 번호 응답 30ms - 서버 대기 10ms */
+    assert(g.st.outside.count == outside + 1 && close_to(g.st.outside.sum_ms - outside_sum, 20.0));
+    assert(b.cum_n == 3 && close_to(b.cum_sum_ms, 180.0) && b.cum_max_ns == 90000000);
+    assert(close_to(b.cum_sumsq_ms2, 90.0 * 90.0 + 60.0 * 60.0 + 30.0 * 30.0));
+    put_u32(state + 1, 1); /* 같은 확인 번호: 누적 표본도 없다 */
+    bot_on_msg(&b, P_GAME_OUT, state, sizeof state, 0);
+    assert(g.st.lat_cum.count == cum + 3 && b.cum_n == 3);
+    g.measuring = 0; /* 측정 구간 밖: 확인 번호만 따라가고 표본은 없다 */
+    b.seq = 6; b.sent_ns[6] = clock_ns - 10000000;
+    put_u32(state + 1, 2); put_u32(state + 5, 6);
+    bot_on_msg(&b, P_GAME_OUT, state, sizeof state, 0);
+    assert(g.st.lat_cum.count == cum + 3 && b.cum_n == 3 && b.last_reflected == 6);
+    g.measuring = 1;
+    bot r = {0}; r.state = B_PLAYING; r.last_tick = -1; r.seq = SEQ_RING + 2; r.last_reflected = 1;
+    r.sent_ns[3] = clock_ns - 5000000;
+    put_u32(state + 1, 0); put_u32(state + 5, 3); /* 번호 2는 링 밖, 3은 링 안 */
+    bot_on_msg(&r, P_GAME_OUT, state, sizeof state, 0);
+    assert(g.st.lat_cum.count == cum + 4 && g.st.latency_cum_untracked == untracked + 1);
+    assert(r.cum_n == 1 && close_to(r.cum_sum_ms, 5.0));
+    g.measuring = 0;
+}
+
+/* 위상 흩기: 켜면 첫 입력을 [0, 한 진행) 안에서 미루고, 미룬 값은 봇 시드로 정해져 다시 해도 같다.
+ * 봇마다 값이 다르다. 끄면(기본) MATCH_START를 받은 순간 보낸다. */
+static void test_phase_spread(void)
+{
+    enum { N = 64 };
+    uint64_t offset[N];
+    uint8_t start[4] = {0};
+    int distinct = 0;
+    g.cfg.mode = MODE_TCP; g.cfg.phase_spread = 1;
+    for (int round = 0; round < 2; round++) {
+        for (uint32_t i = 0; i < N; i++) {
+            bot b = {0}; b.state = B_IN_ROOM; b.rng = (i + 1) * 2246822519u;
+            frame_type = 0;
+            bot_on_msg(&b, P_MATCH_START, start, 4, 0);
+            uint64_t off = b.input_at - clock_ns;
+            assert(b.input_at >= clock_ns && off <= 33333333);
+            assert(b.seq == 0 && frame_type != P_GAME_IN); /* 미룬 동안에는 보내지 않는다 */
+            if (round == 0) {
+                offset[i] = off;
+                distinct += i > 0 && off != offset[0];
+            } else {
+                assert(off == offset[i]);
+            }
+            if (i == 0 && off > 0) { /* 미룬 시각이 되면 첫 입력을 보내고 그 뒤는 1/30초마다 */
+                uint64_t saved = clock_ns;
+                clock_ns = b.input_at; bot_on_timer(&b, T_INPUT, b.input_at);
+                assert(b.seq == 1 && frame_type == P_GAME_IN && b.input_at == clock_ns + 33333333);
+                clock_ns = saved;
+            }
+        }
+    }
+    assert(distinct > N / 2);
+    g.cfg.phase_spread = 0;
+    bot b = {0}; b.state = B_IN_ROOM; b.rng = 2246822519u;
+    bot_on_msg(&b, P_MATCH_START, start, 4, 0);
+    assert(b.seq == 1 && frame_type == P_GAME_IN && b.input_at == clock_ns + 33333333);
+}
+
 int main(void)
 {
     test_feedback_window_and_transport();
@@ -296,6 +377,8 @@ int main(void)
     test_stopped_total();
     test_ping_path();
     test_paddle_error();
+    test_cumulative_ack_latency();
+    test_phase_spread();
     bot bots[2]={{0}}; g.bots=bots; g.cfg.bots=2; g.cfg.win_score=1;
     for(uint8_t policy=0;policy<5;policy++) {
         bot *b=&bots[0]; memset(b,0,sizeof *b); g.cfg.input_policy=policy;
