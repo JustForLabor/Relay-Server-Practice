@@ -7,7 +7,7 @@ namespace Relay.Lobby
 {
     /// <summary>
     /// 명령줄 자동 실행: -autoplay quick|create|private|joincode=CODE [-transport udp|tcp], -shot 경로 -shotAt 초
-    /// [-shotFrom start|match|matchend], -quitAfter 초, -autoRematch.
+    /// [-shotFrom start|match|matchend], -screen connect|env|list|create|network, -quitAfter 초, -autoRematch.
     /// 사람이 버튼을 누르는 것과 같은 LobbyController 메서드만 부른다. 옵션이 없으면 아무것도 하지 않는다.
     /// 방 행동은 사람처럼 UDP 묶기 결과가 나온 뒤에 한다(7장 묶기 1번). -transport는 quick · create · private가 만들거나 찾는
     /// 방의 전송 방식이며 기본은 udp다. UDP 방인데 묶이지 않았으면 TCP로 바꾸지 않고 오류를 띄운다.
@@ -32,6 +32,8 @@ namespace Relay.Lobby
         private bool _shotRequested;
         private bool _shotReported;
         private double _rematchTime = -1;
+        /// <summary>-screen 값. 화면을 찍을 때까지 그 로비 화면을 열어 둔다(화면 확인용). connect · env는 접속 전 화면이다.</summary>
+        private readonly string _screen;
 
         public AutoRun(LobbyController lobby, RunOptions o)
         {
@@ -46,6 +48,7 @@ namespace Relay.Lobby
                 _shotTime = _shotDelay;
             _quitAfter = o.GetFloat("-quitAfter") ?? 0f;
             _autoRematch = o.Has("-autoRematch");
+            _screen = o.Get("-screen")?.ToLowerInvariant();
             string transport = (o.Get("-transport") ?? "udp").ToLowerInvariant();
             if (transport == "udp") _transport = RoomTransport.Udp;
             else if (transport == "tcp") _transport = RoomTransport.Tcp;
@@ -101,9 +104,8 @@ namespace Relay.Lobby
         public void Tick()
         {
             double now = Time.realtimeSinceStartupAsDouble;
-            // -lobbyTab N: 화면을 찍을 때까지 로비의 그 탭을 열어 둔다(0 방 목록 · 1 방 만들기 · 2 서버 연결 · 3 Network Simulation). 화면 확인용.
-            if (!_shotRequested && _welcomed && _lobby.State == LobbyState.Lobby && _lobby.Options.GetInt("-lobbyTab") is int tab)
-                _lobby.View.SelectTab(tab);
+            if (_screen != null && !_shotRequested)
+                _lobby.View.Open(_screen);
             TryAutoplay();
             if (_shotTime >= 0 && !_shotRequested && now >= _shotTime)
             {

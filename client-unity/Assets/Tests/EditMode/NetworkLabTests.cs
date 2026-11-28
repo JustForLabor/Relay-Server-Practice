@@ -299,14 +299,14 @@ namespace Relay.Tests
             try
             {
                 Camera camera = cameraObject.GetComponent<Camera>();
-                var view = new PongView(camera, root, () => { }, () => { });
+                var view = new PongView(camera, root, "Relay Pong", () => { }, () => { });
                 view.Setup(new PongSettings(), 0);
-                view.SetFieldVisible(true);
+                view.SetVisible(true);
                 view.DrawInitial();
                 Canvas.ForceUpdateCanvases();
                 yield return null;
                 RectTransform design = (RectTransform)root.Find("PongHud/Design1280");
-                RectTransform field = (RectTransform)design.Find("PongField");
+                RectTransform field = (RectTransform)design.Find("Match/PongField");
                 RectTransform ball = (RectTransform)field.Find("Ball");
                 RectTransform left = (RectTransform)field.Find("Paddle0");
                 RectTransform right = (RectTransform)field.Find("Paddle1");
@@ -337,8 +337,8 @@ namespace Relay.Tests
             var uiObject = new GameObject("ResultScoreTestUi", typeof(RectTransform));
             try
             {
-                var view = new PongView(cameraObject.GetComponent<Camera>(), (RectTransform)uiObject.transform, () => { }, () => { });
-                Transform design = uiObject.transform.Find("PongHud/Design1280");
+                var view = new PongView(cameraObject.GetComponent<Camera>(), (RectTransform)uiObject.transform, "Relay Pong", () => { }, () => { });
+                Transform design = uiObject.transform.Find("PongHud/Design1280/Match");
                 Text left = design.Find("ScoreLeft").GetComponent<Text>();
                 Text right = design.Find("ScoreRight").GetComponent<Text>();
                 view.Setup(new PongSettings(), mySlot);
@@ -376,10 +376,10 @@ namespace Relay.Tests
             try
             {
                 var metrics = new LabMetrics();
-                var view = new PongView(cameraObject.GetComponent<Camera>(), (RectTransform)uiObject.transform, () => { }, () => { });
-                view.SetFieldVisible(true);
+                var view = new PongView(cameraObject.GetComponent<Camera>(), (RectTransform)uiObject.transform, "Relay Pong", () => { }, () => { });
+                view.SetVisible(true);
                 view.RefreshMetrics(metrics, 1);
-                Transform design = uiObject.transform.Find("PongHud/Design1280");
+                Transform design = uiObject.transform.Find("PongHud/Design1280/Match");
                 Assert.AreEqual("—", design.Find("RTTValue").GetComponent<Text>().text);
                 Assert.AreEqual("—", design.Find("Input Response TimeValue").GetComponent<Text>().text);
                 metrics.Rtt.Add(1, 24);
@@ -408,19 +408,17 @@ namespace Relay.Tests
             var root = new GameObject("CustomUi", typeof(RectTransform));
             try
             {
-                var view = new PongView(camera.GetComponent<Camera>(), (RectTransform)root.transform, () => { }, () => { });
+                var view = new PongView(camera.GetComponent<Camera>(), (RectTransform)root.transform, "Relay Pong", () => { }, () => { });
                 view.Setup(new PongSettings { field_w = 1600, field_h = 600 }, 0);
                 view.DrawInitial();
-                Transform design = root.transform.Find("PongHud/Design1280");
+                Transform design = root.transform.Find("PongHud/Design1280/Match");
                 var field = (RectTransform)design.Find("PongField");
                 Assert.AreEqual(new Vector2(640, 240), field.rect.size);
                 Assert.AreEqual(new Vector2(320, -248), field.anchoredPosition);
                 var ball = (RectTransform)field.Find("Ball");
                 Assert.Less(Vector2.Distance(new Vector2(320, -120), ball.anchoredPosition), .0001f);
-                var top = (RectTransform)design.Find("FieldBorderTop");
-                var bottom = (RectTransform)design.Find("FieldBorderBottom");
-                Assert.AreEqual(-248, top.anchoredPosition.y, .0001f);
-                Assert.AreEqual(-486, bottom.anchoredPosition.y, .0001f);
+                var border = (RectTransform)field.Find("Border");
+                Assert.AreEqual(field.rect.size, border.rect.size, "the border is drawn on the field's own edge");
                 foreach (RectTransform dash in field)
                     if (dash.name == "CenterDash" && dash.gameObject.activeSelf)
                         Assert.LessOrEqual(-dash.anchoredPosition.y + dash.rect.height, 240);
@@ -451,8 +449,6 @@ namespace Relay.Tests
             Assert.AreEqual(66.666667, b.QueueMs, 1e-5);
             Assert.AreEqual(3.333333, b.AlignMs, 1e-5);
             Assert.AreEqual(b.ServerMs, b.AlignMs + b.QueueMs, 1e-9, "Server = Align + Queue");
-            Assert.AreEqual("Response 93 ms (표본 100%) = Server 70 (Align 3 · Queue 67) + Network 23 · Client 5 · Visible 198 ms",
-                NetworkLabView.BreakdownText(true, b, metrics.ResponseCoverage));
         }
 
         [Test]
@@ -480,19 +476,17 @@ namespace Relay.Tests
         }
 
         [Test]
-        public void Coverage_IsSamplesOverSentInputsAndShownWithResponse()
+        public void Coverage_IsSamplesOverSentInputs()
         {
             var metrics = new LabMetrics();
             metrics.Reset(0, 0, 100, 30);
             Assert.IsTrue(double.IsNaN(metrics.ResponseCoverage), "nothing sent → unknown");
-            StringAssert.Contains("(표본 —)", NetworkLabView.BreakdownText(false, default, metrics.ResponseCoverage));
             for (uint seq = 1; seq <= 4; seq++) metrics.InputGenerated(seq, seq * .01, "UDP");
             metrics.State(St(2), .1, .1, "UDP"); // seq 1 was skipped: sampled here too
             metrics.State(St(3), .12, .12, "UDP");
             Assert.AreEqual(2, metrics.AckSamples);
             Assert.AreEqual(3, metrics.CumSamples);
             Assert.AreEqual(.75, metrics.ResponseCoverage, 1e-9);
-            StringAssert.Contains("(표본 75%)", NetworkLabView.BreakdownText(true, metrics.LastBreakdown, metrics.ResponseCoverage));
         }
 
         [Test]
@@ -517,8 +511,6 @@ namespace Relay.Tests
             Assert.AreEqual(100, metrics.LastBreakdown.ResponseMs, 1e-6);
             Assert.AreEqual(0, metrics.LastBreakdown.ClientMs, 1e-9);
             Assert.AreEqual(200, metrics.Interarrival.Latest, 1e-6, "interarrival is between arrivals, not between handling frames");
-            Assert.AreEqual("Response — (표본 —) = Server — (Align — · Queue —) + Network — · Client — · Visible —",
-                NetworkLabView.BreakdownText(false, default, double.NaN));
         }
 
         [Test]
@@ -587,12 +579,97 @@ namespace Relay.Tests
         }
 
         [Test]
-        public void QueueWindowText_ShowsMeanMaxAndTicksOrDash()
+        public void MetricsOpen_ShrinksFieldToTheLeftAndHidesSideMeters()
         {
-            Assert.AreEqual("Queue window 평균 — · 최대 —", NetworkLabView.QueueWindowText(false, default));
-            Assert.AreEqual("Queue window 평균 — · 최대 —", NetworkLabView.QueueWindowText(true, new PongFeedback()));
-            Assert.AreEqual("Queue window 평균 1.4 · 최대 3 · 15 ticks", NetworkLabView.QueueWindowText(true,
-                new PongFeedback { WindowTicks = 15, QueueDepthSum = 21, QueueDepthMax = 3 }));
+            var camera = new GameObject("MetricsOpenCamera", typeof(Camera));
+            var root = new GameObject("MetricsOpenUi", typeof(RectTransform));
+            try
+            {
+                var view = new PongView(camera.GetComponent<Camera>(), (RectTransform)root.transform, "Relay Pong", () => { }, () => { });
+                view.Setup(new PongSettings(), 0);
+                Transform match = root.transform.Find("PongHud/Design1280/Match");
+                var field = (RectTransform)match.Find("PongField");
+                view.SetMetricsOpen(true);
+                view.DrawInitial();
+                // 0.72배(576 / 800)는 float로 딱 떨어지지 않는다. 허용오차로 비교한다.
+                Assert.Less(Vector2.Distance(new Vector2(576, 432), field.rect.size), .001f);
+                Assert.Less(Vector2.Distance(new Vector2(64, -152), field.anchoredPosition), .001f);
+                Assert.Less(Vector2.Distance(new Vector2(288, -216), ((RectTransform)field.Find("Ball")).anchoredPosition), .001f);
+                Assert.IsFalse(match.Find("Side").gameObject.activeSelf, "side meters make room for the card");
+                Assert.AreEqual("닫기", match.Find("MetricsButton/Label").GetComponent<Text>().text);
+                foreach (RectTransform dash in field)
+                    if (dash.name == "CenterDash" && dash.gameObject.activeSelf)
+                        Assert.LessOrEqual(-dash.anchoredPosition.y + dash.rect.height, 432.001f);
+                view.SetMetricsOpen(false);
+                Assert.Less(Vector2.Distance(new Vector2(640, 480), field.rect.size), .001f);
+                Assert.Less(Vector2.Distance(new Vector2(320, -128), field.anchoredPosition), .001f);
+                Assert.IsTrue(match.Find("Side").gameObject.activeSelf);
+                Assert.AreEqual("Metrics", match.Find("MetricsButton/Label").GetComponent<Text>().text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(camera);
+            }
+        }
+
+        [Test]
+        public void GraphScale_PicksSmallestStepWithTenPercentHeadroom()
+        {
+            Assert.AreEqual(25, GraphScale.Top(0, GraphScale.Milliseconds), "no samples: the smallest step");
+            Assert.AreEqual(25, GraphScale.Top(22, GraphScale.Milliseconds), "22 × 1.1 = 24.2 fits 25");
+            Assert.AreEqual(50, GraphScale.Top(23, GraphScale.Milliseconds), "23 × 1.1 = 25.3 does not fit 25");
+            Assert.AreEqual(50, GraphScale.Top(30, GraphScale.Milliseconds), "an RTT of 30 uses 60% of the height, not 6%");
+            Assert.AreEqual(200, GraphScale.Top(118, GraphScale.Response));
+            Assert.AreEqual(500, GraphScale.Top(412, GraphScale.Response));
+            Assert.AreEqual(4, GraphScale.Top(3, GraphScale.Queue));
+            Assert.AreEqual(8, GraphScale.Top(4, GraphScale.Queue), "a full queue of 4 needs headroom too");
+            Assert.AreEqual(1000, GraphScale.Top(600, GraphScale.Milliseconds), "beyond the list the last step doubles");
+            Assert.AreEqual(2000, GraphScale.Top(1500, GraphScale.Response));
+        }
+
+        [Test]
+        public void GraphScale_PeakIsTheWindowMaximumAndSpikeNeedsTwiceTheMean()
+        {
+            var series = new MetricSeries();
+            Assert.IsFalse(GraphScale.Peak(series, 10, out _, out _, out _), "no samples: no peak");
+            for (int i = 0; i < 9; i++) series.Add(1 + i, 100);
+            series.Add(10, 412);
+            Assert.IsTrue(GraphScale.Peak(series, 10.5, out MetricSeries.Point peak, out double mean, out int count));
+            Assert.AreEqual(412, peak.Value);
+            Assert.AreEqual(10, peak.Time);
+            Assert.AreEqual(10, count);
+            Assert.AreEqual(131.2, mean, 1e-9);
+            Assert.IsTrue(GraphScale.IsSpike(peak.Value, mean, count));
+            Assert.IsFalse(GraphScale.IsSpike(150, 100, 10), "ordinary variation is not marked");
+            Assert.IsFalse(GraphScale.IsSpike(412, 131, 4), "too few samples to call anything a spike");
+            Assert.IsTrue(GraphScale.Peak(series, 12, out _, out _, out count));
+            Assert.AreEqual(9, count, "the sample at 1 s left the 10 s window");
+            Assert.IsTrue(GraphScale.Peak(series, 9.5, out peak, out _, out _));
+            Assert.AreEqual(100, peak.Value, "a sample after 'now' is not drawn yet");
+        }
+
+        [Test]
+        public void ResponseBar_SegmentsFollowTheBreakdownAndResponseMarkEndsNetwork()
+        {
+            var metrics = new LabMetrics();
+            metrics.Reset(0, 0, 100, 30);
+            metrics.InputGenerated(1, .1, "UDP");
+            metrics.State(St(1, 3, 70_000, 250), .193, .198, "UDP"); // Response 93 = Server 70 + Network 23, Client 5, Visible 198
+            ResponseBar bar = ResponseBar.Layout(metrics.LastBreakdown, 432);
+            Assert.AreEqual(432, bar.Total, 1e-3, "the whole bar is Visible");
+            Assert.AreEqual(70 / 198.0 * 432, bar.Server, 1e-3);
+            Assert.AreEqual(23 / 198.0 * 432, bar.Network, 1e-3);
+            Assert.AreEqual(5 / 198.0 * 432, bar.Client, 1e-3);
+            Assert.AreEqual(100 / 198.0 * 432, bar.Interpolation, 1e-3);
+            Assert.AreEqual(93 / 198.0 * 432, bar.ResponseX, 1e-3, "Response = Server + Network");
+
+            // 서버 대기가 응답보다 길게 잡혔거나(음수 Network) 모르는 값(NaN)은 폭을 갖지 않는다.
+            var odd = new ResponseBreakdown(1, 20, 30_000, 0, 1e6 / 30, double.NaN, 100);
+            ResponseBar clipped = ResponseBar.Layout(odd, 100);
+            Assert.AreEqual(100, clipped.Server, 1e-3);
+            Assert.AreEqual(0, clipped.Network + clipped.Client + clipped.Interpolation, 1e-6);
+            Assert.AreEqual(0, ResponseBar.Layout(default, 432).Total, "no breakdown: nothing to draw");
         }
 
         private static PongState St(uint ack, uint tick = 0, uint inputWaitUs = 0, uint tickLateUs = 0) =>

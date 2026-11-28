@@ -8,6 +8,8 @@ namespace Relay.UI
     public sealed class UiTooltip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler,
         ISelectHandler, IDeselectHandler
     {
+        private const float Width = 340f, Padding = 12f;
+
         public string Description { get; set; }
         private bool _hovered, _focused;
         private float _showAt;
@@ -44,7 +46,7 @@ namespace Relay.UI
             if (!_panel.gameObject.activeSelf)
             {
                 _text.text = Description;
-                _panel.sizeDelta = new Vector2(340f, _text.preferredHeight + 24f);
+                _panel.sizeDelta = new Vector2(Width, _text.preferredHeight + Padding * 2);
                 Position();
                 _panel.gameObject.SetActive(true);
             }
@@ -56,20 +58,18 @@ namespace Relay.UI
             Canvas canvas = GetComponentInParent<Canvas>();
             if (canvas == null) return;
             _canvasRoot = (RectTransform)canvas.rootCanvas.transform;
-            _panel = UiKit.Child(_canvasRoot, "Tooltip");
+            Image fill = UiKit.Box(_canvasRoot, "Tooltip", 0, 0, Width, 100, UiKit.Panel, 6f);
+            _panel = fill.rectTransform;
             _panel.anchorMin = _panel.anchorMax = new Vector2(.5f, .5f);
-            _panel.pivot = new Vector2(0, 1);
-            _panel.sizeDelta = new Vector2(340, 100);
-            _panel.gameObject.AddComponent<Image>().color = UiKit.PanelColor;
+            UiKit.Border(_panel, "Stroke", UiKit.Stroke, 1f, 6f);
             var group = _panel.gameObject.AddComponent<CanvasGroup>();
             group.blocksRaycasts = false;
             group.interactable = false;
-            _text = UiKit.Label(_panel, Description, 16);
-            _text.supportRichText = false;
-            _text.alignment = TextAnchor.UpperLeft;
-            UiKit.Stretch((RectTransform)_text.transform);
-            ((RectTransform)_text.transform).offsetMin = new Vector2(12, 12);
-            ((RectTransform)_text.transform).offsetMax = new Vector2(-12, -12);
+            _text = UiKit.Text(_panel, "Text", Description, 0, 0, Width, 100, 15, UiKit.Ink, TextAnchor.UpperLeft);
+            _text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            UiKit.Stretch(_text.rectTransform);
+            _text.rectTransform.offsetMin = new Vector2(Padding, Padding);
+            _text.rectTransform.offsetMax = new Vector2(-Padding, -Padding);
             _panel.gameObject.SetActive(false);
         }
 

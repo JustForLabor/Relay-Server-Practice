@@ -1,15 +1,15 @@
 using UnityEngine;
 
-namespace Pong.Game
+namespace Relay.UI
 {
     /// <summary>
-    /// 시안(1280×800)을 창 크기에 맞춰 비율 유지로 줄인다. 같은 구도가 어떤 창에서도 유지되어
+    /// 시안(1280×800)을 부모 크기에 맞춰 비율 유지로 줄인다. 같은 구도가 어떤 창에서도 유지되어
     /// 중앙을 기준으로 가로·세로 중 작은 배율을 써서 잘림과 비율 왜곡을 막는다.
     /// </summary>
     [ExecuteAlways]
     public sealed class AspectFit : MonoBehaviour
     {
-        public Vector2 Reference = new Vector2(1280f, 800f);
+        public Vector2 Reference = new Vector2(UiKit.DesignWidth, UiKit.DesignHeight);
 
         private RectTransform _rt;
         private Vector2 _parentSize = new Vector2(-1, -1);

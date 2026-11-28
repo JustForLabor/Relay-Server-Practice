@@ -1,5 +1,6 @@
 using Pong.Protocol;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Relay.Net;
@@ -55,7 +56,7 @@ namespace Pong.Game
         [Header("화면")]
         [Tooltip("경기 화면의 바탕을 지울 카메라. 경기 요소는 Canvas에서 그린다.")]
         [SerializeField] private Camera fieldCamera;
-        [Tooltip("받은 상태를 이만큼(초) 과거로 보간해 그린다. 지터를 흡수하는 여유. 지표 패널의 − · + 와 명령줄 -interpMs로도 바꾼다.")]
+        [Tooltip("받은 상태를 이만큼(초) 과거로 보간해 그린다. 지터를 흡수하는 여유. Metrics 카드의 − · + 와 명령줄 -interpMs로도 바꾼다.")]
         [Range(0f, MaxInterpolationDelay)] public float interpolationDelay = 0.1f;
         private const float MaxInterpolationDelay = 0.3f;
 
@@ -68,7 +69,7 @@ namespace Pong.Game
         private bool _inRoom;
         private bool _inMatch;
         private bool _labOpen;
-        /// <summary>방 만들기 화면의 "Opponent"(또는 -vsBot). 켜면 내가 만든 방에 이 프로그램의 봇이 들어온다.</summary>
+        /// <summary>방 생성 화면의 상대(또는 -vsBot). 봇이면 내가 만든 방에 이 프로그램의 봇이 들어온다.</summary>
         private bool _vsBot;
         /// <summary>방금 보낸 CREATE_ROOM이 봇 상대 방인가. 다음 ROOM_JOINED에서 쓰고 지운다.</summary>
         private bool _botRoomPending;
@@ -77,7 +78,11 @@ namespace Pong.Game
         private double _nextInputDeadline;
         private double _tickInterval = 1.0 / PongIds.TickHz;
         private PongBot _bot;
-        private int? _winScoreOverride;
+        /// <summary>네트워크 설정 화면에서 고르는 중인 입력 정책. 확인을 누르면 input_policy가 된다.</summary>
+        private int _draftPolicy;
+        private UiChoice _policyChoice;
+        /// <summary>가장 최근 STATE의 tick 지연(ms). 이번 경기에 아직 없으면 NaN.</summary>
+        private double _tickLateMs = double.NaN;
         private int _states;
         private int _staleStates; // tick이 이미 받은 것 이하라 버린 STATE(UDP 순서 뒤바뀜 · 중복)
         private RoomTransport _transport; // 들어간 방의 전송 방식. 이 방의 게임 데이터는 모두 이 길로 오간다
@@ -105,8 +110,13 @@ namespace Pong.Game
 
         private string TransportName => _transport.DisplayName();
 
-        public string RoomRulesDescription =>
-            $"{PongPolicies.Name(_rules.input_policy)} · {_rules.win_score}점";
+        public string RoomNetworkSummary => PongPolicies.Label(input_policy);
+
+        public IReadOnlyList<KeyValuePair<string, string>> RoomFacts => new[]
+        {
+            new KeyValuePair<string, string>("Input Buffer", PongPolicies.Label(_rules.input_policy)),
+            new KeyValuePair<string, string>("승리 점수", _rules.win_score + "점"),
+        };
 
         public ushort GameId => PongIds.GameId;
 
@@ -126,7 +136,7 @@ namespace Pong.Game
             _session = session;
             // 게임 전용 명령줄 옵션은 접속 전에 읽는다: 자동 실행이 WELCOME 직후 방을 만들 때 -winScore가 이미 있어야 한다.
             RunOptions o = session.Options;
-            _winScoreOverride = o.GetInt("-winScore");
+            if (o.GetInt("-winScore") is int winScore) win_score = winScore;
             string policyError = null;
             if (o.Has("-inputPolicy"))
             {
@@ -136,15 +146,13 @@ namespace Pong.Game
             _csvFlag = o.Get("-csv");
             _csvAt = o.GetFloat("-csvAt") ?? -1;
             if (o.GetFloat("-interpMs") is float interpMs) interpolationDelay = Mathf.Clamp(interpMs / 1000f, 0f, MaxInterpolationDelay);
-            _labOpen = o.Has("-labOpen"); // 자동 실행에서 지표 패널을 연 채로 화면을 찍을 때
+            _labOpen = o.Has("-labOpen"); // 자동 실행에서 Metrics를 연 채로 화면을 찍을 때
             _vsBot = o.Has("-vsBot");
             if (o.Has("-bot"))
                 _bot = new PongBot(System.Environment.TickCount);
-            _view = new PongView(fieldCamera, uiRoot, OnRematchClicked, () => _session.LeaveRoom(), ToggleLab);
+            _view = new PongView(fieldCamera, uiRoot, Title, OnRematchClicked, () => _session.LeaveRoom(), ToggleLab, SaveCsv);
             _session.PingReceived += OnPingReceived;
-            string initialPath = _csvFlag ?? Path.Combine(Application.persistentDataPath,
-                "network-lab-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".csv");
-            _labView = new NetworkLabView(uiRoot, _metrics, initialPath, ExportCsv, StepInterpolation);
+            _labView = new NetworkLabView(_view.MatchSurface, _csvFlag ?? Application.persistentDataPath, SaveCsv, StepInterpolation);
             _labView.SetInterpolation(interpolationDelay * 1000.0);
             if (policyError != null) _session.ShowError(policyError);
         }
@@ -168,7 +176,7 @@ namespace Pong.Game
             return Mathf.Clamp((float)(steps * tickInterval), 0f, MaxInterpolationDelay);
         }
 
-        /// <summary>Inspector + 실제 UI/CLI의 방 생성 값. 26바이트 settings로 보낸다.</summary>
+        /// <summary>Inspector + 방 생성 화면 + 명령줄의 방 생성 값. 26바이트 settings로 보낸다.</summary>
         public PongSettings InspectorSettings()
         {
             return new PongSettings
@@ -176,7 +184,7 @@ namespace Pong.Game
                 field_w = field_w, field_h = field_h, paddle_w = paddle_w, paddle_h = paddle_h,
                 paddle_inset = paddle_inset, paddle_speed = paddle_speed, ball_size = ball_size,
                 serve_vx = serve_vx, serve_vy = serve_vy, max_vx = max_vx, max_vy = max_vy,
-                serve_wait_ticks = serve_wait_ticks, win_score = _winScoreOverride ?? win_score,
+                serve_wait_ticks = serve_wait_ticks, win_score = win_score,
                 input_policy = input_policy,
             };
         }
@@ -189,31 +197,56 @@ namespace Pong.Game
 
         public string ValidateSettings() => InspectorSettings().Validate();
 
-        public void BuildRoomOptions(RectTransform parent)
+        private static readonly string[] PolicyMeanings =
         {
-            Text policyTitle = UiKit.Label(parent, "Input Buffer · 방 공통", 18);
-            UiKit.Tooltip(policyTitle, "방을 만든 사람이 정하며 서버가 모든 플레이어에게 같은 입력 정책을 적용합니다.");
-            RectTransform row = UiKit.Row(parent, 38);
-            UiKit.Width(UiKit.Label(row, "Strategy", 17), 100);
-            Text choice = null;
-            Action refresh = () => choice.text = PongPolicies.Name(input_policy);
-            UiKit.Width(UiKit.Button(row, "이전", () => { input_policy = (input_policy + 4) % 5; refresh(); }), 70);
-            choice = UiKit.Label(row, "", 20, TextAnchor.MiddleCenter);
-            UiKit.Tooltip(choice, "서버가 입력 큐를 처리하는 전략입니다. 방 생성 시 정하며 모든 플레이어에게 적용됩니다.");
-            UiKit.Width(UiKit.Button(row, "다음", () => { input_policy = (input_policy + 1) % 5; refresh(); }), 70);
-            refresh();
+            "진행마다 입력 1개를 씁니다. 큐가 비면 직전 방향을 반복합니다.",
+            "큐에 2개 이상 쌓이면 한 진행에 2개까지 써서 따라잡습니다.",
+            "진행 뒤 큐에 1개만 남기고 오래된 입력을 버립니다.",
+            "진행마다 이동 예산이 1씩 쌓이고(최대 4) 예산만큼 몰아서 씁니다. 큐가 비면 패들이 멈춥니다.",
+            "서버는 FIFO + Hold와 같습니다. 클라이언트가 피드백을 보고 송신 간격을 0.97–1.03배로 조절합니다.",
+        };
 
-            Text opponentTitle = UiKit.Label(parent, "Opponent · 내 PC", 18);
+        /// <summary>방 생성 화면 왼쪽 열: 승리 점수와 상대. 값은 누르는 즉시 다음 방 생성에 쓰인다.</summary>
+        public void BuildRoomBasics(RectTransform parent)
+        {
+            Text winTitle = UiKit.Text(parent, "WinScoreLabel", "승리 점수", 0, 0, 100, 22, 16, UiKit.Muted);
+            winTitle.rectTransform.sizeDelta = new Vector2(winTitle.preferredWidth, 22);
+            UiKit.Tooltip(winTitle, "이 점수에 먼저 닿으면 이깁니다 · 1–21점");
+            Text win = null;
+            win = UiKit.Stepper(parent, "WinScore", 0, 30, 440, 52, step =>
+            {
+                win_score = Mathf.Clamp(win_score + step, 1, 21);
+                win.text = win_score + "점";
+            });
+            win.text = win_score + "점";
+
+            Text opponentTitle = UiKit.Text(parent, "OpponentLabel", "상대", 0, 128, 100, 22, 16, UiKit.Muted);
+            opponentTitle.rectTransform.sizeDelta = new Vector2(opponentTitle.preferredWidth, 22);
             UiKit.Tooltip(opponentTitle, "봇을 고르면 이 프로그램이 서버에 한 번 더 접속해 내가 만든 방에 들어옵니다. 서버에게는 보통 플레이어와 같습니다.");
-            RectTransform opponentRow = UiKit.Row(parent, 38);
-            UiKit.Width(UiKit.Label(opponentRow, "Player 2", 17), 100);
-            Text opponent = null;
-            Action refreshOpponent = () => opponent.text = _vsBot ? "봇" : "사람";
-            UiKit.Width(UiKit.Button(opponentRow, "이전", () => { _vsBot = !_vsBot; refreshOpponent(); }), 70);
-            opponent = UiKit.Label(opponentRow, "", 20, TextAnchor.MiddleCenter);
-            UiKit.Tooltip(opponent, "사람: 다른 플레이어가 들어올 때까지 기다립니다. 봇: 방을 만들면 바로 봇이 들어와 경기가 시작됩니다.");
-            UiKit.Width(UiKit.Button(opponentRow, "다음", () => { _vsBot = !_vsBot; refreshOpponent(); }), 70);
-            refreshOpponent();
+            UiChoice opponent = UiKit.Segment(parent, "Opponent", 0, 158, 440, 52, 8, new[] { "사람", "봇" },
+                ButtonKind.Plain, 4f, index => _vsBot = index == 1);
+            opponent.Select(_vsBot ? 1 : 0);
+            UiKit.Tooltip(opponent[0], "다른 플레이어가 들어올 때까지 기다립니다");
+            UiKit.Tooltip(opponent[1], "방을 만들면 바로 봇이 들어와 경기가 시작됩니다");
+        }
+
+        /// <summary>네트워크 설정 화면 오른쪽 열: Input Buffer 정책 다섯 개. 고른 값은 확인을 눌러야 쓰인다.</summary>
+        public void BuildRoomNetwork(RectTransform parent)
+        {
+            Text title = UiKit.Text(parent, "PolicyLabel", "Input Buffer", 0, 0, 100, 22, 16, UiKit.Muted);
+            title.rectTransform.sizeDelta = new Vector2(title.preferredWidth, 22);
+            UiKit.Tooltip(title, "서버가 입력 큐를 처리하는 방식입니다. 방을 만든 사람이 정하고 서버가 모든 플레이어에게 같게 적용합니다.");
+            _draftPolicy = input_policy;
+            _policyChoice = UiKit.RadioList(parent, "Policy", 0, 40, 576, 48, 60, PongPolicies.Labels, index => _draftPolicy = index);
+            _policyChoice.Select(_draftPolicy);
+            for (int i = 0; i < _policyChoice.Count; i++) UiKit.Tooltip(_policyChoice[i], PolicyMeanings[i]);
+        }
+
+        public void ApplyRoomNetwork(bool confirm)
+        {
+            if (confirm) input_policy = _draftPolicy;
+            _draftPolicy = input_policy;
+            _policyChoice?.Select(_draftPolicy);
         }
 
         // ---- 로비가 알려 주는 일 ----
@@ -229,9 +262,9 @@ namespace Pong.Game
             _buffer.Clear();
             _session.Log.Write($"room rules: transport={TransportName} {_rules}");
             _view.Setup(_rules, _mySlot);
-            _view.SetFieldVisible(true);
+            // 상대를 기다리는 동안은 로비의 대기 화면이 보인다. 경기 화면은 MATCH_START에 켠다.
+            _view.SetVisible(false);
             _view.HideResult();
-            _view.SetBanner("");
             _view.DrawInitial();
             PushViewMetrics();
             StopBotPeer();
@@ -255,19 +288,19 @@ namespace Pong.Game
         private void PushViewMetrics()
         {
             double now = Now;
-            _view.SetConnectionMetrics(TransportName, PongPolicies.Name(_rules.input_policy),
+            _view.SetConnectionMetrics(TransportName, PongPolicies.Label(_rules.input_policy),
                 _session.Simulation.DelayMs, _session.Simulation.JitterMs, _session.Simulation.LossPercent);
             _view.RefreshMetrics(_metrics, now);
             _nextHudRefresh = now + .1;
         }
 
-        public void OnPlayerJoined(int slot) => _view.SetBanner("");
+        public void OnPlayerJoined(int slot) { }
 
         public void OnPlayerLeft(int slot)
         {
             // 결과 화면에서 상대가 나가면 다시 하기는 불가능하다(5.5절 3번). 로비가 대기 화면을 띄운다.
             _view.HideResult();
-            _view.SetBanner("상대 퇴장");
+            _view.SetVisible(_inMatch);
         }
 
         public void OnMatchStart(uint startTick)
@@ -287,12 +320,13 @@ namespace Pong.Game
             _staleStates = 0;
             _gameInSent = _gameInSendFailed = 0;
             _goalScore0 = _goalScore1 = 0;
-            _labView.ExportStatus("", false);
+            _tickLateMs = double.NaN;
+            ShowCsvStatus("", false);
             _nextStateLog = Now + 5.0;
             _votes[0] = _votes[1] = false;
             _buffer.Clear(hz);
             _view.HideResult();
-            _view.SetBanner("");
+            _view.SetVisible(true);
             _view.DrawInitial();
             PushViewMetrics();
             _session.Log.Write($"match transport={TransportName} policy={PongPolicies.Name(_rules.input_policy)} simulation={_session.Simulation}");
@@ -312,10 +346,10 @@ namespace Pong.Game
             if (_csvFlag != null) ExportCsv(AutomaticCsvPath());
             if (reason != Relay.Net.Protocol.MatchEndByGame) // 그냥 Protocol은 이 이름공간에서 Pong.Protocol로 읽힌다
             {
-                _view.SetBanner("상대 퇴장");
+                _view.SetVisible(false); // 상대가 나갔다. 로비가 대기 화면을 띄운다
                 return;
             }
-            _view.ShowResult(_goalScore0, _goalScore1);
+            _view.ShowResult(_goalScore0, _goalScore1, _metrics, Now);
         }
 
         public void OnRematchVoted(int slot)
@@ -336,6 +370,7 @@ namespace Pong.Game
                 PongState s = PongState.Parse(payload);
                 double now = Now;
                 _metrics.State(s, arrivalMs / 1000.0, now, TransportName);
+                _tickLateMs = s.TickLateUs / 1000.0;
                 if (!_buffer.Add(s, now))
                 {
                     _staleStates++;
@@ -368,24 +403,20 @@ namespace Pong.Game
             _metrics.Clear();
             _buffer.Clear();
             _view.HideResult();
-            _view.SetFieldVisible(false);
+            _view.SetVisible(false);
             StopBotPeer();
         }
 
         private void OnRematchClicked() => _session.Rematch();
 
-        /// <summary>시안의 Metrics 칩. 상세 지표 패널은 기본으로 닫혀 있고 이 버튼으로 연다.</summary>
-        private void ToggleLab()
-        {
-            if (!_inRoom) return;
-            _labOpen = !_labOpen;
-            _labView?.SetVisible(_labOpen);
-        }
+        /// <summary>오른쪽 위 Metrics 버튼. 카드는 기본으로 닫혀 있고 경기 중에만 열린다.</summary>
+        private void ToggleLab() => _labOpen = !_labOpen;
 
         // ---- 매 프레임 ----
 
         private void Update()
         {
+            if (_view == null) return; // 세션이 아직 Attach하지 않았다
             double now = Now;
             if (_botPeer != null)
             {
@@ -396,17 +427,18 @@ namespace Pong.Game
                     StopBotPeer();
                 }
             }
-            bool showMetrics = _inRoom && _labOpen;
-            _labView?.SetVisible(showMetrics);
+            bool showMetrics = _inMatch && _labOpen;
+            _view.SetMetricsOpen(showMetrics);
+            _labView.SetVisible(showMetrics);
             if (_inRoom)
             {
-                if (showMetrics) _labView.Refresh(now, _metrics, _session, _rules);
+                _labView.Refresh(now, _metrics, _session.Simulation.Seed, _tickLateMs);
                 if (now >= _nextHudRefresh) PushViewMetrics();
             }
             if (_inMatch && !_timedCsvExported && _csvAt >= 0 && now - _matchStartedAt >= _csvAt)
             {
                 _timedCsvExported = true;
-                ExportCsv(_csvFlag != null ? AutomaticCsvPath() : _labView.ExportPath);
+                SaveCsv();
             }
             if (_inMatch)
                 SendInputs();
@@ -462,27 +494,40 @@ namespace Pong.Game
             return Path.Combine(directory, Path.GetFileNameWithoutExtension(_csvFlag) + "-match" + _matchNumber + Path.GetExtension(_csvFlag));
         }
 
+        /// <summary>
+        /// CSV 저장 버튼. -csv가 있으면 그 경로, 없으면 사용자 데이터 폴더에 저장 시각이 든 새 파일로 쓴다
+        /// (같은 실행에서 여러 번 저장해도 덮어쓰지 않는다).
+        /// </summary>
+        private void SaveCsv() => ExportCsv(_csvFlag != null ? AutomaticCsvPath() : Path.Combine(Application.persistentDataPath,
+            "network-lab-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".csv"));
+
+        /// <summary>저장 결과 한 줄. Metrics 카드와 결과 화면에 같이 보인다.</summary>
+        private void ShowCsvStatus(string text, bool error)
+        {
+            _labView.ExportStatus(text, error);
+            _view.SetCsvStatus(text, error);
+        }
+
         private void ExportCsv(string path)
         {
             if (!_metrics.Started)
             {
-                _labView.ExportStatus("경기 시작 후 저장 가능", true);
+                ShowCsvStatus("경기 시작 후 저장", true);
                 return;
             }
             try
             {
-                if (string.IsNullOrWhiteSpace(path)) throw new IOException("CSV 경로를 입력하세요");
                 string full = Path.GetFullPath(path);
                 string directory = Path.GetDirectoryName(full);
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 using (var writer = new StreamWriter(full, false, new System.Text.UTF8Encoding(true)))
                     _metrics.WriteCsv(writer, _session.Simulation);
-                _labView.ExportStatus("저장 완료 · " + Path.GetFileName(full), false);
+                ShowCsvStatus("CSV 저장 완료", false);
                 _session.Log.Write($"CSV exported path={full} rows={_metrics.RecordCount}");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
             {
-                _labView.ExportStatus("저장 실패 · 경로 확인", true);
+                ShowCsvStatus("CSV 저장 실패", true);
                 _session.Log.Write("CSV export failed: " + ex.Message);
             }
         }

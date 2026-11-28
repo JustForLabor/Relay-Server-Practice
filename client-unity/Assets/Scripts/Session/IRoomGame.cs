@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Relay.Net;
 using UnityEngine;
 
@@ -27,11 +28,29 @@ namespace Relay.Session
         /// <summary>보내기 전 검사. 문제가 있으면 사람이 읽을 문장, 없으면 null.</summary>
         string ValidateSettings();
 
-        /// <summary>방 만들기 화면의 게임 규칙 옵션(제목 · 설명 포함). 공통 옵션(공개 범위 · Transport)은 로비가 그린다.</summary>
-        void BuildRoomOptions(RectTransform parent);
+        /// <summary>
+        /// 방 생성 화면 왼쪽 열에서 공개 범위 아래에 놓이는 게임 규칙 칸(Pong: 승리 점수 · 상대).
+        /// parent는 폭 440의 빈 사각형이고 왼쪽 위가 (0, 0)이다. 공개 범위와 Transport는 로비가 그린다.
+        /// </summary>
+        void BuildRoomBasics(RectTransform parent);
 
-        /// <summary>ROOM_JOINED로 받은 게임 규칙의 짧은 설명. 전송 방식 같은 공통 값은 넣지 않는다(로비가 붙인다).</summary>
-        string RoomRulesDescription { get; }
+        /// <summary>
+        /// 네트워크 설정 화면 오른쪽 열(Pong: Input Buffer 정책). parent는 폭 576의 빈 사각형이다.
+        /// 여기서 고른 값은 ApplyRoomNetwork(true) 뒤에만 방 생성에 쓰인다.
+        /// </summary>
+        void BuildRoomNetwork(RectTransform parent);
+
+        /// <summary>네트워크 설정 화면을 닫는다. confirm이면 고른 값을 쓰고, 아니면 버리고 화면을 이전 값으로 되돌린다.</summary>
+        void ApplyRoomNetwork(bool confirm);
+
+        /// <summary>방 생성 화면의 네트워크 요약에서 Transport 뒤에 붙는 짧은 값(Pong: 입력 정책 이름).</summary>
+        string RoomNetworkSummary { get; }
+
+        /// <summary>
+        /// 들어간 방(ROOM_JOINED)의 게임 규칙을 대기 화면에 보일 (라벨, 값) 목록. 두 개까지 보인다.
+        /// 전송 방식 같은 공통 값은 넣지 않는다(로비가 앞에 놓는다).
+        /// </summary>
+        IReadOnlyList<KeyValuePair<string, string>> RoomFacts { get; }
 
         void OnRoomJoined(RoomJoined joined);
         void OnPlayerJoined(int slot);

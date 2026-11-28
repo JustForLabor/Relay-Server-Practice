@@ -46,7 +46,7 @@ namespace Relay.EditorTools
                 camera.scene = scene;
                 camera.orthographic = true;
                 camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.backgroundColor = MatchHud.Base;
+                camera.backgroundColor = UiKit.Base;
                 camera.transform.position = new Vector3(0, 0, -10);
                 target = new RenderTexture(width, height, 24);
                 camera.targetTexture = target;
@@ -58,11 +58,11 @@ namespace Relay.EditorTools
                 canvas.worldCamera = camera;
                 canvas.planeDistance = 1;
                 var root = UiKit.ResolutionRoot((RectTransform)canvasObject.transform);
-                var view = new PongView(camera, root, () => { }, () => { });
+                var view = new PongView(camera, root, "Relay Pong", () => { }, () => { });
                 var rules = new PongSettings();
                 view.Setup(rules, slot);
-                view.SetFieldVisible(true);
-                view.SetMetrics("UDP", "Catch-up", 40, 10, 5, "—", "—", "—", "—");
+                view.SetVisible(true);
+                view.SetConnectionMetrics("UDP", PongPolicies.Label(1), 40, 10, 5);
                 view.Draw(new PongPose { Score0 = 3, Score1 = 2, BallX = 440, BallY = 270,
                     Paddle0Y = 228, Paddle1Y = 372 });
                 for (int i = 0; i < 3; i++)

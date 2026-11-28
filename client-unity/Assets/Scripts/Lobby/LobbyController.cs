@@ -43,6 +43,11 @@ namespace Relay.Lobby
         private readonly PingTracker _pings = new PingTracker(); // PING 보낸 시각(RelayClock). RTT 끝은 PONG의 수신 스레드 도착 시각
         private float _nextPing;
         private AutoRun _auto;
+        // 마지막으로 하려던 방 행동(무엇 · 다시 하는 법). UDP가 없어 막히면 'UDP 연결 실패' 화면이 이것으로 다시 시도한다.
+        private string _roomActionName;
+        private Action _roomAction;
+        /// <summary>다시 접속한 뒤 UDP 확인 결과가 나오면 한 번 실행할 방 행동(재시도).</summary>
+        private Action _retryAfterBind;
         public NetworkSimulationSettings Simulation { get; private set; }
 
         /// <summary>접속 전에만 실험 조건을 바꾼다. 접속 뒤에는 이 연결에 이미 고정된 값이다.</summary>
@@ -56,10 +61,14 @@ namespace Relay.Lobby
             Simulation = simulation;
         }
         public event Action<double, RoomTransport> PingReceived;
-        public string RoomRulesDescription => _game.RoomRulesDescription;
         public string GameTitle => _game.Title;
-        public void BuildRoomOptions(RectTransform parent) => _game.BuildRoomOptions(parent);
-        /// <summary>Start가 만든 화면. 검증 도구가 탭을 바꿔 그릴 때만 쓴다.</summary>
+        // 방 생성 · 네트워크 설정 · 대기 화면의 게임 규칙 칸은 게임이 그리고 값도 게임이 갖는다(IRoomGame).
+        public void BuildRoomBasics(RectTransform parent) => _game.BuildRoomBasics(parent);
+        public void BuildRoomNetwork(RectTransform parent) => _game.BuildRoomNetwork(parent);
+        public void ApplyRoomNetwork(bool confirm) => _game.ApplyRoomNetwork(confirm);
+        public string RoomNetworkSummary => _game.RoomNetworkSummary;
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> RoomFacts => _game.RoomFacts;
+        /// <summary>Start가 만든 화면. 자동 실행이 이름으로 화면을 열 때만 쓴다(-screen).</summary>
         public LobbyView View => _view;
 
         public string Host { get; private set; }
@@ -122,11 +131,14 @@ namespace Relay.Lobby
                 _view.ShowError(_pendingError);
                 _pendingError = null;
             }
-            if (!Options.Has("-labOffline") && (Options.Has("-autoplay") || Options.Has("-autoConnect") ||
+            // -screen connect|env는 접속 전 화면이라 자동 접속하지 않는다.
+            string screen = Options.Get("-screen")?.ToLowerInvariant();
+            bool offlineScreen = screen == "connect" || screen == "env";
+            if (!Options.Has("-labOffline") && !offlineScreen && (Options.Has("-autoplay") || Options.Has("-autoConnect") ||
                 Options.Has("-relayHost") || Options.Has("-relayPort") || Options.Has("-transport") || Options.Has("-bot") ||
                 Options.Has("-shot") || Options.Has("-quitAfter") || Options.Has("-autoRematch") || Options.Has("-winScore") ||
                 Options.Has("-csv") || Options.Has("-inputPolicy") || Options.Has("-simDelay") || Options.Has("-simJitter") ||
-                Options.Has("-simLoss") || Options.Has("-simSeed")))
+                Options.Has("-simLoss") || Options.Has("-simSeed") || screen != null))
                 Connect();
         }
 
@@ -154,6 +166,20 @@ namespace Relay.Lobby
             OnClosed("closed locally");
             _link = null;
         }
+
+        /// <summary>
+        /// 'UDP 연결 실패' 화면의 재시도. UDP 확인은 접속할 때 한 번만 하므로 다시 접속하고,
+        /// 결과가 나오면 막혔던 방 행동을 한 번 더 한다(또 막히면 같은 화면이 다시 뜬다).
+        /// </summary>
+        public void RetryUdp()
+        {
+            Action retry = _roomAction;
+            Log.Write("UDP retry: reconnect");
+            Disconnect();
+            _retryAfterBind = retry;
+            Connect();
+        }
+
         public void Connect()
         {
             _link?.Abandon(); // 이전 연결의 Closed 등이 새 연결 화면을 흔들지 않게 버린다.
@@ -190,19 +216,31 @@ namespace Relay.Lobby
             return null;
         }
 
-        private bool CheckRoomAction(RoomTransport? transport, string action)
+        /// <summary>
+        /// 방 행동을 해도 되나. 막히면 까닭을 띄운다: UDP 확인이 실패한 연결의 UDP 방 행동은 'UDP 연결 실패' 화면,
+        /// 그 밖에는 오류 한 줄. what은 화면에 보일 행동 이름, retry는 같은 행동을 다시 하는 법이다.
+        /// </summary>
+        private bool CheckRoomAction(RoomTransport? transport, string action, string what, Action retry)
         {
+            _roomActionName = what;
+            _roomAction = retry;
             string block = RoomActionBlock(transport);
             if (block == null)
                 return true;
             Log.Write($"{action} blocked: bind={Bind}");
-            ShowError(block);
+            if (State == LobbyState.Lobby && Bind == UdpState.Failed && _view != null)
+            {
+                Log.Write("error: " + block);
+                _view.ShowUdpFailure(what);
+            }
+            else
+                ShowError(block);
             return false;
         }
 
         public void QuickJoin(RoomTransport transport)
         {
-            if (!CheckRoomAction(transport, "QUICK_JOIN"))
+            if (!CheckRoomAction(transport, "QUICK_JOIN", "빠른 입장", () => QuickJoin(transport)))
                 return;
             Log.Write($"QUICK_JOIN transport={transport.DisplayName()}");
             Send(ClientMessages.QuickJoin(_game.GameId, transport));
@@ -210,7 +248,7 @@ namespace Relay.Lobby
 
         public void CreateRoom(bool isPrivate, RoomTransport transport)
         {
-            if (!CheckRoomAction(transport, "CREATE_ROOM"))
+            if (!CheckRoomAction(transport, "CREATE_ROOM", "방 생성", () => CreateRoom(isPrivate, transport)))
                 return;
             string bad = _game.ValidateSettings();
             if (bad != null)
@@ -226,7 +264,7 @@ namespace Relay.Lobby
         /// <summary>목록의 방에 들어간다. transport는 ROOM_LIST에 나온 그 방의 전송 방식이다.</summary>
         public void JoinRoom(uint roomId, RoomTransport transport)
         {
-            if (!CheckRoomAction(transport, "JOIN_ROOM"))
+            if (!CheckRoomAction(transport, "JOIN_ROOM", "방 #" + roomId, () => JoinRoom(roomId, transport)))
                 return;
             Log.Write($"JOIN_ROOM {roomId} transport={transport.DisplayName()}");
             Send(ClientMessages.JoinRoom(roomId));
@@ -241,7 +279,7 @@ namespace Relay.Lobby
                 ShowError("코드는 6글자, 0 · 1 · O · I를 뺀 대문자와 숫자입니다");
                 return;
             }
-            if (!CheckRoomAction(null, "JOIN_BY_CODE"))
+            if (!CheckRoomAction(null, "JOIN_BY_CODE", "비공개 코드 " + code, () => JoinByCode(code)))
                 return;
             Log.Write($"JOIN_BY_CODE {code}");
             Send(ClientMessages.JoinByCode(code));
@@ -308,6 +346,12 @@ namespace Relay.Lobby
                 return;
             }
             _link.Poll(Time.realtimeSinceStartupAsDouble, _handleLinkEvent);
+            if (_retryAfterBind != null && State == LobbyState.Lobby && BindSettled)
+            {
+                Action retry = _retryAfterBind;
+                _retryAfterBind = null;
+                retry();
+            }
 
             if (_link != null && _link.IsConnected && Time.unscaledTime >= _nextPing)
             {
@@ -441,7 +485,14 @@ namespace Relay.Lobby
                     break;
                 case MsgType.Error:
                     var err = ErrorMessage.Parse(f.Payload);
-                    ShowError(Describe(err));
+                    // 코드로 들어가려던 방이 UDP 방이었다: 서버가 알려 준 뒤에야 알 수 있다.
+                    if (err.Kind == ErrorCode.UdpRequired && State == LobbyState.Lobby)
+                    {
+                        Log.Write("error: " + Describe(err));
+                        _view.ShowUdpFailure(_roomActionName);
+                    }
+                    else
+                        ShowError(Describe(err));
                     break;
                 case MsgType.GameOut:
                     if (State == LobbyState.Match)
@@ -454,6 +505,7 @@ namespace Relay.Lobby
         {
             Log.Write("disconnected: " + reason);
             _link?.ClearPending();
+            _retryAfterBind = null;
             bool wasInRoom = State == LobbyState.Room || State == LobbyState.Match;
             State = LobbyState.Offline;
             _bindResult = UdpState.Off;

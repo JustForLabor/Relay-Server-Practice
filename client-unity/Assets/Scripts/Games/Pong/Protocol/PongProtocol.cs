@@ -117,8 +117,12 @@ namespace Pong.Protocol
 
     public static class PongPolicies
     {
+        /// <summary>명령줄 · 로그 · CSV에 쓰는 이름. 측정 자료와 맞물려 있어 바꾸지 않는다.</summary>
         public static readonly string[] Names = { "FIFO", "CatchUp", "Deadline", "BudgetBurst", "Adaptive" };
+        /// <summary>화면에 보이는 이름(Figma 시안). 순서는 정책 번호 0–4.</summary>
+        public static readonly string[] Labels = { "FIFO + Hold", "Catch-up", "Drop Late", "Burst Budget", "Adaptive Send Rate" };
         public static string Name(int policy) => policy >= 0 && policy < Names.Length ? Names[policy] : "Unknown";
+        public static string Label(int policy) => policy >= 0 && policy < Labels.Length ? Labels[policy] : "—";
 
         public static bool TryParse(string text, out int policy)
         {

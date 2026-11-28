@@ -8,6 +8,7 @@
         "Pong.Protocol",
         "Pong.Game",
         "Relay.Lobby",
+        "Relay.UI",
         "UnityEngine.UI"
     ],
     "includePlatforms": [
