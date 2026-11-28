@@ -32,7 +32,7 @@
 ### 지표를 읽을 때
 
 - RTT는 클라이언트 PING/PONG 왕복 시간이다. 단방향 지연이 아니다.
-- Unity 입력 응답 시간은 **네트워크 흉내에 넣기 직전 로컬 입력 생성 시각부터** 해당 번호가 STATE에서 확인되어 메인 스레드에 전달될 때까지다. 흉내 낸 대기 시간도 포함한다. 화면 렌더링까지의 지연이 아니며 확인되지 않은 번호는 지연 표본에서 제외한다. 부하 도구의 송신 기준 시각과도 구분한다.
+- Unity 입력 응답 시간은 **네트워크 흉내에 넣기 직전 로컬 입력 생성 시각부터** 그 입력의 결과(반영 또는 폐기)가 처음 보인 STATE가 **수신 스레드에 도착할 때까지**다. 흉내 낸 대기 시간은 포함한다. 화면 프레임 대기(Client)와 보간 지연은 포함하지 않고 따로 표시한다. 확인 번호가 a에서 b로 늘면 a+1..b가 모두 표본이며, 부하 도구의 누적 확인 응답과 같은 규칙이다. 분해(Server · Network)는 STATE가 명시한 번호 하나로만 한다.
 - 확인 번호가 건너뛴 입력을 모두 "버린 입력"으로 세면 안 된다. 한 진행에 여러 입력을 처리했거나 해당 STATE를 잃었을 수도 있다. 확인 표본 포함률과 서버 처리 계수를 따로 본다.
 - 서버의 반복·추가 처리 횟수는 패들의 추가 이동 거리가 아니다. 반대 입력이나 경기장 경계 때문에 거리는 다를 수 있다.
 - Unity의 네트워크 흉내는 애플리케이션 계층 실험이다. OS의 TCP 패킷 손실·재전송 실험은 `tc netem`으로 별도 수행한다. TCP 메시지를 임의로 버려 UDP 손실처럼 표현하지 않는다.
@@ -78,7 +78,7 @@ Unity Hub에서 [client-unity](client-unity/)를 Unity 6000.3.10f1로 연다. `A
 - **서버 연결**: 주소·포트. 접속하면 UDP 연결을 자동으로 확인하고 결과(UDP 연결됨 / UDP 사용 불가 · TCP 방만)를 표시한다.
 - **방 목록**: 공개 방과 각 방의 Transport, 빠른 입장(UDP / TCP), 초대 코드. **방 만들기**에서 공개 범위, 방 공통 Transport, 방 공통 Input Buffer 전략을 선택한다.
 - **Network Simulation**: 개인 Delay·Jitter·UDP Loss·Seed. 연결을 해제한 상태에서 적용하며, 접속 중에는 잠긴다.
-- 경기 HUD는 RTT·Input Response Time·State Interarrival·Input Queue의 최근 10초를 표시한다. **Metrics**에서 상세 지표·CSV 저장을 열고, **상세**에서 처리 계수와 저장 경로를 확인한다. 전문용어 설명은 마우스를 올리거나 키보드로 선택하면 표시된다. 표본이 없거나 만료되면 `—`이며 0ms 측정값이 아니다.
+- 경기 HUD는 RTT·Input Response Time·State Interarrival·Input Queue의 최근 10초를 표시한다. **Metrics**에서 상세 지표·CSV 저장을 열고, **상세**에서 처리 계수와 저장 경로를 확인한다. 지표 패널의 **보간 − · +**로 내 화면의 보간 지연을 진행 한 칸(1/30초)씩 0–300ms 사이에서 바꾼다. 전문용어 설명은 마우스를 올리거나 키보드로 선택하면 표시된다. 표본이 없거나 만료되면 `—`이며 0ms 측정값이 아니다.
 - UI 기준 해상도는 **1280×800**이다. 모든 화면이 같은 배율로 확대·축소되며 다른 화면비는 여백으로 처리한다. 기본 경기장은 항상 4:3을 유지한다. 본문은 SUIT, 점수판은 Barlow Condensed를 사용하며 점수는 관찰자와 무관하게 왼쪽 플레이어 / 오른쪽 플레이어 순서다. 내 점수와 패들은 노란색이다.
 
 재현용 플레이어 옵션:
@@ -89,6 +89,8 @@ Unity Hub에서 [client-unity](client-unity/)를 Unity 6000.3.10f1로 연다. `A
 -inputPolicy FIFO|CatchUp|Deadline|BudgetBurst|Adaptive
 -simDelay 40 -simJitter 10 -simLoss 5 -simSeed 1
 -csv C:/Temp/network-lab.csv
+-interpMs 100
+-labOpen
 ```
 
 `transport`는 `-autoplay quick|create|private`가 만들거나 찾는 방의 전송 방식이다(기본 udp). `simDelay`·`simJitter`는 방향별 애플리케이션 지연(ms), `simLoss`는 UDP만의 손실률(%)이다. 실제 TCP 손실 실험으로 읽으면 안 된다. 입력 정책과 Transport는 방 생성자의 값이 적용된다. CSV 자동 저장 경로를 지정하지 않았으면 데모의 내보내기 버튼을 사용한다.
