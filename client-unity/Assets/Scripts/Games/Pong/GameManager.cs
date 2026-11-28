@@ -55,8 +55,9 @@ namespace Pong.Game
         [Header("화면")]
         [Tooltip("경기 화면의 바탕을 지울 카메라. 경기 요소는 Canvas에서 그린다.")]
         [SerializeField] private Camera fieldCamera;
-        [Tooltip("받은 상태를 이만큼(초) 과거로 보간해 그린다. 지터를 흡수하는 여유")]
-        [Range(0f, 0.3f)] public float interpolationDelay = 0.1f;
+        [Tooltip("받은 상태를 이만큼(초) 과거로 보간해 그린다. 지터를 흡수하는 여유. 지표 패널의 − · + 와 명령줄 -interpMs로도 바꾼다.")]
+        [Range(0f, MaxInterpolationDelay)] public float interpolationDelay = 0.1f;
+        private const float MaxInterpolationDelay = 0.3f;
 
         private IRoomSession _session;
         private PongView _view;
@@ -91,6 +92,12 @@ namespace Pong.Game
         private int _matchNumber;
         private double _nextHudRefresh;
 
+        /// <summary>
+        /// 이 게임의 시각(초). 수신 스레드가 도착 시각을 찍는 시계(RelayClock)와 같아서,
+        /// 입력 생성 시각과 STATE 도착 시각의 차이를 그대로 응답 시간으로 쓸 수 있다.
+        /// </summary>
+        private static double Now => RelayClock.NowMs / 1000.0;
+
         private string TransportName => _transport.DisplayName();
 
         public string RoomRulesDescription =>
@@ -123,14 +130,36 @@ namespace Pong.Game
             }
             _csvFlag = o.Get("-csv");
             _csvAt = o.GetFloat("-csvAt") ?? -1;
+            if (o.GetFloat("-interpMs") is float interpMs) interpolationDelay = Mathf.Clamp(interpMs / 1000f, 0f, MaxInterpolationDelay);
+            _labOpen = o.Has("-labOpen"); // 자동 실행에서 지표 패널을 연 채로 화면을 찍을 때
             if (o.Has("-bot"))
                 _bot = new PongBot(System.Environment.TickCount);
             _view = new PongView(fieldCamera, uiRoot, OnRematchClicked, () => _session.LeaveRoom(), ToggleLab);
             _session.PingReceived += OnPingReceived;
             string initialPath = _csvFlag ?? Path.Combine(Application.persistentDataPath,
                 "network-lab-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".csv");
-            _labView = new NetworkLabView(uiRoot, _metrics, initialPath, ExportCsv);
+            _labView = new NetworkLabView(uiRoot, _metrics, initialPath, ExportCsv, StepInterpolation);
+            _labView.SetInterpolation(interpolationDelay * 1000.0);
             if (policyError != null) _session.ShowError(policyError);
+        }
+
+        /// <summary>
+        /// 보간 지연을 진행 간격 한 칸씩 바꾼다(내 화면만). 줄이면 반응이 빨라 보이고, STATE가 늦거나 사라질 때 움직임이 끊긴다.
+        /// 경기 중에도 바꿀 수 있다.
+        /// </summary>
+        private void StepInterpolation(int direction)
+        {
+            interpolationDelay = SteppedInterpolation(interpolationDelay, direction, _tickInterval);
+            if (_metrics.Started) _metrics.InterpolationDelayMs = interpolationDelay * 1000.0;
+            _labView.SetInterpolation(interpolationDelay * 1000.0);
+            _session.Log.Write($"interpolation delay={interpolationDelay * 1000f:F0}ms");
+        }
+
+        /// <summary>지금 값에서 가장 가까운 진행 칸으로 맞춘 뒤 한 칸 옮긴 보간 지연(초). 0–MaxInterpolationDelay로 자른다.</summary>
+        public static float SteppedInterpolation(float current, int direction, double tickInterval)
+        {
+            int steps = Mathf.RoundToInt((float)(current / tickInterval)) + direction;
+            return Mathf.Clamp((float)(steps * tickInterval), 0f, MaxInterpolationDelay);
         }
 
         /// <summary>Inspector + 실제 UI/CLI의 방 생성 값. 26바이트 settings로 보낸다.</summary>
@@ -188,7 +217,7 @@ namespace Pong.Game
         /// <summary>시안의 지표 줄을 실제 값으로 채운다. 표본이 없으면 "—"로 둔다.</summary>
         private void PushViewMetrics()
         {
-            double now = Time.realtimeSinceStartupAsDouble;
+            double now = Now;
             _view.SetConnectionMetrics(TransportName, PongPolicies.Name(_rules.input_policy),
                 _session.Simulation.DelayMs, _session.Simulation.JitterMs, _session.Simulation.LossPercent);
             _view.RefreshMetrics(_metrics, now);
@@ -209,7 +238,7 @@ namespace Pong.Game
             _inMatch = true;
             _inputSeq = 0;
             _history.Clear();
-            _nextInputDeadline = Time.realtimeSinceStartupAsDouble;
+            _nextInputDeadline = Now;
             _matchStartedAt = _nextInputDeadline;
             _timedCsvExported = false;
             _matchNumber++;
@@ -222,7 +251,7 @@ namespace Pong.Game
             _gameInSent = _gameInSendFailed = 0;
             _goalScore0 = _goalScore1 = 0;
             _labView.ExportStatus("", false);
-            _nextStateLog = Time.realtimeSinceStartupAsDouble + 5.0;
+            _nextStateLog = Now + 5.0;
             _votes[0] = _votes[1] = false;
             _buffer.Clear(hz);
             _view.HideResult();
@@ -237,8 +266,8 @@ namespace Pong.Game
             _inMatch = false;
             _session.Log.Write($"match over: reason={reason} states={_states} transport={TransportName} " +
                              $"stale_states_dropped={_staleStates} gamein_sent={_gameInSent} gamein_send_failed={_gameInSendFailed}");
-            _session.Log.Write($"ack samples={_metrics.AckSamples} acknowledged_seq={_metrics.LastAcknowledged} " +
-                $"skipped_seq={_metrics.SkippedSequences} unknown_ack={_metrics.UnknownAcknowledgements}");
+            _session.Log.Write($"response samples={_metrics.CumSamples} exact_samples={_metrics.AckSamples} acknowledged_seq={_metrics.LastAcknowledged} " +
+                $"skipped_seq={_metrics.SkippedSequences} unknown_ack={_metrics.UnknownAcknowledgements} interpolation_ms={interpolationDelay * 1000f:F0}");
             if (_metrics.HasFeedback)
                 _session.Log.Write($"INPUT_FEEDBACK applied={_metrics.LastFeedback.AppliedTotal} repeated={_metrics.LastFeedback.RepeatedTotal} " +
                     $"extra={_metrics.LastFeedback.ExtraTotal} late_dropped={_metrics.LastFeedback.LateDroppedTotal} overflow_dropped={_metrics.LastFeedback.OverflowDroppedTotal} " +
@@ -261,15 +290,15 @@ namespace Pong.Game
                 _view.ShowVotes(_votes);
         }
 
-        public void OnGameOut(byte[] payload)
+        public void OnGameOut(byte[] payload, double arrivalMs)
         {
             if (payload.Length == 0)
                 return;
             if (payload[0] == PongIds.OutState)
             {
                 PongState s = PongState.Parse(payload);
-                double now = Time.realtimeSinceStartupAsDouble;
-                _metrics.State(s, now, TransportName);
+                double now = Now;
+                _metrics.State(s, arrivalMs / 1000.0, now, TransportName);
                 if (!_buffer.Add(s, now))
                 {
                     _staleStates++;
@@ -286,7 +315,7 @@ namespace Pong.Game
             }
             else if (payload[0] == PongIds.OutInputFeedback)
             {
-                _metrics.Feedback(PongFeedback.Parse(payload), Time.realtimeSinceStartupAsDouble);
+                _metrics.Feedback(PongFeedback.Parse(payload), Now);
             }
             else
             {
@@ -319,7 +348,7 @@ namespace Pong.Game
 
         private void Update()
         {
-            double now = Time.realtimeSinceStartupAsDouble;
+            double now = Now;
             bool showMetrics = _inRoom && _labOpen;
             _labView?.SetVisible(showMetrics);
             if (_inRoom)
@@ -336,9 +365,9 @@ namespace Pong.Game
                 SendInputs();
             if (!_inRoom)
                 return;
-            if (_buffer.Sample(Time.realtimeSinceStartupAsDouble, interpolationDelay, out PongPose pose))
+            if (_buffer.Sample(Now, interpolationDelay, out PongPose pose))
                 _view.Draw(pose);
-            if (_inMatch && Time.realtimeSinceStartupAsDouble >= _nextStateLog)
+            if (_inMatch && Now >= _nextStateLog)
             {
                 _nextStateLog += 5.0;
                 _session.Log.Write($"STATE received={_states} stale_dropped={_staleStates} transport={TransportName}");
@@ -351,7 +380,7 @@ namespace Pong.Game
         /// </summary>
         private void SendInputs()
         {
-            double now = Time.realtimeSinceStartupAsDouble;
+            double now = Now;
             double interval = _tickInterval * _metrics.IntervalScale(now);
             if (now - _nextInputDeadline > interval * 3)
                 _nextInputDeadline = now;
@@ -376,7 +405,7 @@ namespace Pong.Game
 
         private void OnPingReceived(double milliseconds, RoomTransport path)
         {
-            if (_inMatch) _metrics.Ping(milliseconds, Time.realtimeSinceStartupAsDouble, path.DisplayName());
+            if (_inMatch) _metrics.Ping(milliseconds, Now, path.DisplayName());
         }
 
         private string AutomaticCsvPath()

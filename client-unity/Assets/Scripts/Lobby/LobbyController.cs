@@ -445,7 +445,7 @@ namespace Relay.Lobby
                     break;
                 case MsgType.GameOut:
                     if (State == LobbyState.Match)
-                        _game.OnGameOut(f.Payload);
+                        _game.OnGameOut(f.Payload, e.ArrivalMs);
                     break;
             }
         }

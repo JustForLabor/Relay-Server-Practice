@@ -43,7 +43,7 @@ namespace Pong.Game
                         maximum = Mathf.Max(maximum, Mathf.Ceil((float)series[i].Value));
                 Graph.Maximum = maximum;
                 Graph.SetVerticesDirty();
-                double shown = series.Recent(now) ? Math.Round(series.Latest) : double.NaN;
+                double shown = series.Recent(now) ? Math.Round(series.Shown(now)) : double.NaN;
                 if (_shown.Equals(shown)) return;
                 _shown = shown;
                 Value.text = double.IsNaN(shown) ? "—" : shown.ToString("F0", CultureInfo.InvariantCulture) + _unit;

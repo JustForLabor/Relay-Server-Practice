@@ -19,6 +19,17 @@ namespace Pong.Game
         public int Count { get; private set; }
         public Point this[int index] => _points[(_start + index) % _points.Length];
         public double Latest => Count == 0 ? double.NaN : this[Count - 1].Value;
+        /// <summary>
+        /// 최근 1초 표본의 평균. 화면에 쓰는 한 숫자다. 한 STATE가 표본 여러 개를 만들 때(건너뛴 번호) 마지막 하나만 보이면
+        /// 가장 짧은 값만 보이게 된다. 최근 1초에 표본이 없으면 마지막 값.
+        /// </summary>
+        public double Shown(double now)
+        {
+            double sum = 0;
+            int n = 0;
+            for (int i = Count - 1; i >= 0 && now - this[i].Time <= 1; i--) { sum += this[i].Value; n++; }
+            return n == 0 ? Latest : sum / n;
+        }
         public bool Recent(double now) => Count > 0 && now - this[Count - 1].Time <= 10;
         public void Add(double now, double value)
         {
@@ -31,10 +42,12 @@ namespace Pong.Game
     }
 
     /// <summary>
-    /// 한 입력의 응답 시간을 서버 안 · 밖으로 나눈 값(6.1절 지연 분해용 값). 모르는 몫은 NaN이며 0으로 채우지 않는다.
-    /// Response = Server(서버 도착→소비, input_wait_us) + Network(같은 길의 최근 RTT) + Client(나머지: 송신 전 · 수신 후 처리와 프레임 대기).
-    /// Server = Align(다음 진행 경계까지 기다린 몫) + Queue(큐에서 놓친 진행 수 × 진행 간격).
-    /// Visible = Response + 보간 지연: 그 입력이 반영된 STATE가 화면에 그려지기 시작하는 대략의 시각.
+    /// 한 입력의 응답 시간을 나눈 값(6.1절 지연 분해용 값). 모두 직접 잰 값이고 나머지 계산으로 지어낸 몫은 없다.
+    /// Response(입력 생성 → 그 입력을 확인한 STATE가 수신 스레드에 도착) = Server + Network.
+    /// Server(서버 도착 → 소비, input_wait_us) = Align(다음 진행 경계까지 기다린 몫) + Queue(큐에서 놓친 진행 수 × 진행 간격).
+    /// Network = Response − Server: 이 입력이 서버 밖에서 보낸 시간(가는 길 + 오는 길). 같은 시계의 차이라 RTT 표본을 빌리지 않는다.
+    /// Client = STATE 도착 → 메인 스레드가 처리한 시각(화면 프레임 대기). Response에 들지 않는다.
+    /// Visible = Response + Client + 보간 지연: 그 입력이 반영된 STATE가 화면에 그려지기 시작하는 대략의 시각.
     /// </summary>
     public readonly struct ResponseBreakdown
     {
@@ -43,9 +56,11 @@ namespace Pong.Game
         /// <summary>입력이 큐에 있는 동안 놓친 진행 수. 진행 간격을 모르면 -1.</summary>
         public readonly int QueueTicks;
 
+        /// <param name="responseMs">입력 생성 → STATE 도착(수신 스레드).</param>
         /// <param name="tickUs">진행 간격(µs). 1e6 / tick_hz.</param>
+        /// <param name="clientMs">STATE 도착 → 메인 스레드 처리.</param>
         public ResponseBreakdown(uint seq, double responseMs, uint inputWaitUs, uint tickLateUs, double tickUs,
-            double networkMs, double interpolationDelayMs)
+            double clientMs, double interpolationDelayMs)
         {
             Seq = seq;
             ResponseMs = responseMs;
@@ -64,11 +79,9 @@ namespace Pong.Game
                 QueueMs = queueUs / 1000.0;
                 AlignMs = (inputWaitUs - queueUs) / 1000.0;
             }
-            NetworkMs = networkMs;
-            VisibleMs = responseMs + interpolationDelayMs;
-            double client = responseMs - ServerMs - networkMs;
-            // 한 몫이라도 모르거나, 나머지가 음수면(RTT 표본이 이 입력의 왕복과 다른 때 잰 값이라 생길 수 있다) 지어내지 않는다.
-            ClientMs = double.IsNaN(client) || client < 0 ? double.NaN : client;
+            NetworkMs = responseMs - ServerMs;
+            ClientMs = clientMs;
+            VisibleMs = responseMs + clientMs + interpolationDelayMs;
         }
 
         /// <summary>max(0, floor((wait - tick_late) / tick)).</summary>
@@ -77,16 +90,13 @@ namespace Pong.Game
             double behind = (double)inputWaitUs - tickLateUs;
             return behind <= 0 ? 0 : (int)Math.Floor(behind / tickUs);
         }
-
-        /// <summary>서버 밖(네트워크 + 클라이언트) 몫. RTT 없이도 아는 값이다. 시계 차이로 음수면 그대로 둔다.</summary>
-        public double OutsideMs => ResponseMs - ServerMs;
     }
 
     /// <summary>
-    /// Input response starts at input GENERATION (immediately before the simulation/send layer) and ends at
-    /// main-thread receipt of an advancing STATE ack for THAT exact sequence. Skipped sequences get no latency.
-    /// This is sampled application response, neither one-way latency nor render latency.
-    /// The same samples carry the server-measured part (STATE input_wait_us) so response splits into inside/outside server.
+    /// 응답 시간은 입력 생성에서 시작해, 그 입력의 결과(반영 또는 폐기)가 처음 보인 STATE가 수신 스레드에 도착한 시각에 끝난다.
+    /// 확인 번호가 a에서 b로 늘면 a+1..b 모두가 표본이다(누적 확인). 측정 도구(loadgen)의 lat_cum과 같은 규칙이라
+    /// 건너뛴 번호가 빠져 CatchUp · Budget이 짧게 보이는 일이 없다. 서버 대기(input_wait_us)는 b의 것이라 분해는 b 하나로만 한다.
+    /// 시각은 모두 한 시계(초)이고, 도착 시각은 수신 스레드가 찍은 값이라 화면 프레임 대기가 응답 시간에 들지 않는다.
     /// </summary>
     public sealed class LabMetrics
     {
@@ -103,8 +113,6 @@ namespace Pong.Game
             public PongFeedback Feedback;
         }
         private const int PendingCapacity = 8192;
-        /// <summary>네트워크 몫으로 쓸 RTT 표본의 유효 시간(초). 그래프의 "최근 10초"와 같다.</summary>
-        private const double RttFreshSeconds = 10;
         private readonly uint[] _pendingSeq = new uint[PendingCapacity];
         private readonly double[] _generatedAt = new double[PendingCapacity];
         private readonly List<Record> _records = new List<Record>();
@@ -112,20 +120,22 @@ namespace Pong.Game
         /// <summary>정책 4 송신 간격 배수. 마지막 피드백이 정한다(AdaptivePace).</summary>
         private double _pace = 1;
         private double _interpolationDelayMs = double.NaN, _tickUs = double.NaN;
-        private double _rttTcp = double.NaN, _rttTcpAt, _rttUdp = double.NaN, _rttUdpAt;
         private DateTime _utcStart;
         private int _policy;
         public readonly MetricSeries Rtt = new MetricSeries();
         public readonly MetricSeries Response = new MetricSeries();
         public readonly MetricSeries Interarrival = new MetricSeries();
         public readonly MetricSeries Queue = new MetricSeries();
+        /// <summary>정확한 번호 표본 수(STATE가 명시한 번호의 생성 시각을 아는 경우). 분해의 표본이다.</summary>
         public int AckSamples { get; private set; }
+        /// <summary>누적 확인 표본 수. Response 그래프와 표본 비율의 표본이다.</summary>
+        public int CumSamples { get; private set; }
         public int UnknownAcknowledgements { get; private set; }
         public uint LastAcknowledged { get; private set; }
         public uint SkippedSequences { get; private set; }
         public uint GeneratedTotal { get; private set; }
-        /// <summary>응답 표본 비율: 표본이 된 입력 / 보낸 입력. 보낸 입력이 없으면 NaN.</summary>
-        public double ResponseCoverage => GeneratedTotal == 0 ? double.NaN : (double)AckSamples / GeneratedTotal;
+        /// <summary>응답 표본 비율: 누적 확인 표본 / 보낸 입력. 보낸 입력이 없으면 NaN.</summary>
+        public double ResponseCoverage => GeneratedTotal == 0 ? double.NaN : (double)CumSamples / GeneratedTotal;
         public bool HasFeedback { get; private set; }
         public PongFeedback LastFeedback { get; private set; }
         /// <summary>가장 최근에 표본이 된(시각을 아는) 확인 입력의 분해. 아직 없으면 HasBreakdown이 false.</summary>
@@ -133,6 +143,9 @@ namespace Pong.Game
         public ResponseBreakdown LastBreakdown { get; private set; }
         public bool Started { get; private set; }
         public int RecordCount => _records.Count;
+
+        /// <summary>STATE를 과거로 보간해 그리는 지연(ms). Visible에 더한다. 경기 중에 바꾸면 다음 표본부터 쓴다.</summary>
+        public double InterpolationDelayMs { get => _interpolationDelayMs; set => _interpolationDelayMs = value; }
 
         /// <param name="interpolationDelayMs">STATE를 과거로 보간해 그리는 지연(ms). Visible = Response + 이 값.</param>
         /// <param name="tickHz">서버 진행 빈도. 서버 대기를 Align · Queue로 나눌 때 쓴다.</param>
@@ -153,8 +166,7 @@ namespace Pong.Game
             _lastState = double.NaN;
             _feedbackAt = 0;
             _interpolationDelayMs = _tickUs = double.NaN;
-            _rttTcp = _rttUdp = double.NaN;
-            AckSamples = UnknownAcknowledgements = 0;
+            AckSamples = CumSamples = UnknownAcknowledgements = 0;
             LastAcknowledged = SkippedSequences = GeneratedTotal = 0;
             HasFeedback = false;
             LastFeedback = default;
@@ -176,63 +188,69 @@ namespace Pong.Game
         }
 
         /// <summary>
-        /// 받은 STATE 하나. tick_late는 STATE마다, 응답 · 서버 대기 · 서버 밖 · Visible은 확인 번호가 새로 늘고
-        /// 그 번호의 생성 시각을 알 때만(같은 표본 규칙) 남긴다. 같은 번호가 다시 오면 input_wait_us도 같은 값이라 버린다.
+        /// 받은 STATE 하나. arrival은 수신 스레드에 도착한 시각, now는 메인 스레드가 처리하는 지금(같은 시계, 초).
+        /// 도착 시각을 모르면(NaN) now를 쓴다. 같은 확인 번호가 다시 오면 표본을 만들지 않는다.
         /// </summary>
-        public void State(PongState s, double now, string transport)
+        public void State(PongState s, double arrival, double now, string transport)
         {
+            if (double.IsNaN(arrival) || arrival > now) arrival = now;
             uint ack = s.LastInputSeq, tick = s.Tick;
             bool intervalValid = !double.IsNaN(_lastState);
-            double interval = intervalValid ? (now - _lastState) * 1000 : 0;
+            double interval = intervalValid ? (arrival - _lastState) * 1000 : 0;
             if (intervalValid) Interarrival.Add(now, interval);
-            _lastState = now;
+            _lastState = arrival;
             Add("state_interarrival_ms", now, transport, intervalValid, interval, ack, tick);
             Add("tick_late_ms", now, transport, true, s.TickLateUs / 1000.0, ack, tick);
             if (ack <= LastAcknowledged) return;
-            SkippedSequences += ack - LastAcknowledged - 1;
+            uint first = LastAcknowledged + 1;
+            SkippedSequences += ack - first;
             LastAcknowledged = ack;
-            int slot = (int)(ack % PendingCapacity);
-            bool valid = _pendingSeq[slot] == ack && _generatedAt[slot] <= now;
-            if (valid)
-            {
-                double latency = (now - _generatedAt[slot]) * 1000;
-                AckSamples++;
-                Response.Add(now, latency);
-                var breakdown = new ResponseBreakdown(ack, latency, s.InputWaitUs, s.TickLateUs, _tickUs, LatestRtt(transport, now), _interpolationDelayMs);
-                LastBreakdown = breakdown;
-                HasBreakdown = true;
-                Add("input_response_ms", now, transport, true, latency, ack, tick);
-                Add("server_wait_ms", now, transport, true, breakdown.ServerMs, ack, tick);
-                bool splitValid = breakdown.QueueTicks >= 0;
-                Add("server_align_ms", now, transport, splitValid, splitValid ? breakdown.AlignMs : 0, ack, tick);
-                Add("server_queue_ms", now, transport, splitValid, splitValid ? breakdown.QueueMs : 0, ack, tick);
-                Add("outside_ms", now, transport, true, breakdown.OutsideMs, ack, tick);
-                bool visibleValid = !double.IsNaN(breakdown.VisibleMs);
-                Add("visible_ms", now, transport, visibleValid, visibleValid ? breakdown.VisibleMs : 0, ack, tick);
-            }
-            else
+            // 기록이 남아 있을 수 있는 범위만 본다: 그보다 오래된 번호는 생성 시각이 이미 덮였다.
+            if (ack - first >= PendingCapacity) first = ack - PendingCapacity + 1;
+            for (uint seq = first; seq != ack; seq++)
+                if (TryGenerated(seq, arrival, out double at)) AddCumulative(seq, (arrival - at) * 1000, now, transport, tick);
+            if (!TryGenerated(ack, arrival, out double generated))
             {
                 UnknownAcknowledgements++;
                 Add("ack_unknown", now, transport, false, 0, ack, tick);
+                return;
             }
+            double latency = (arrival - generated) * 1000;
+            AckSamples++;
+            AddCumulative(ack, latency, now, transport, tick);
+            var breakdown = new ResponseBreakdown(ack, latency, s.InputWaitUs, s.TickLateUs, _tickUs, (now - arrival) * 1000, _interpolationDelayMs);
+            LastBreakdown = breakdown;
+            HasBreakdown = true;
+            Add("input_response_ms", now, transport, true, latency, ack, tick);
+            Add("server_wait_ms", now, transport, true, breakdown.ServerMs, ack, tick);
+            bool splitValid = breakdown.QueueTicks >= 0;
+            Add("server_align_ms", now, transport, splitValid, splitValid ? breakdown.AlignMs : 0, ack, tick);
+            Add("server_queue_ms", now, transport, splitValid, splitValid ? breakdown.QueueMs : 0, ack, tick);
+            Add("network_ms", now, transport, true, breakdown.NetworkMs, ack, tick);
+            Add("client_wait_ms", now, transport, true, breakdown.ClientMs, ack, tick);
+            bool visibleValid = !double.IsNaN(breakdown.VisibleMs);
+            Add("visible_ms", now, transport, visibleValid, visibleValid ? breakdown.VisibleMs : 0, ack, tick);
+        }
+
+        private bool TryGenerated(uint seq, double arrival, out double at)
+        {
+            int slot = (int)(seq % PendingCapacity);
+            at = _generatedAt[slot];
+            return _pendingSeq[slot] == seq && at <= arrival;
+        }
+
+        private void AddCumulative(uint seq, double latency, double now, string transport, uint tick)
+        {
+            CumSamples++;
+            Response.Add(now, latency);
+            Add("input_response_cum_ms", now, transport, true, latency, seq, tick);
         }
 
         /// <summary>PONG 하나. transport는 그 PONG이 실제로 온 길("TCP" · "UDP").</summary>
         public void Ping(double milliseconds, double now, string transport)
         {
             Rtt.Add(now, milliseconds);
-            if (transport == "UDP") { _rttUdp = milliseconds; _rttUdpAt = now; }
-            else { _rttTcp = milliseconds; _rttTcpAt = now; }
             Add("ping_rtt_ms", now, transport, true, milliseconds);
-        }
-
-        /// <summary>그 길로 잰 최근 RTT(ms). 최근 10초 안에 표본이 없으면 NaN.</summary>
-        public double LatestRtt(string transport, double now)
-        {
-            bool udp = transport == "UDP";
-            double rtt = udp ? _rttUdp : _rttTcp;
-            double at = udp ? _rttUdpAt : _rttTcpAt;
-            return double.IsNaN(rtt) || now - at > RttFreshSeconds ? double.NaN : rtt;
         }
 
         public void Feedback(PongFeedback feedback, double now)

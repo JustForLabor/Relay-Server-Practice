@@ -140,21 +140,25 @@ namespace Relay.Tests
         }
 
         [Test]
-        public void Acknowledgements_SampleOnlyExactObservedSequenceNeverSkippedOnes()
+        public void Acknowledgements_CumulativeSampleEverySequenceUpToTheAckLikeLoadgen()
         {
             var metrics = new LabMetrics();
             metrics.Reset(10, 0, 100, 30);
             for (uint seq = 1; seq <= 4; seq++) metrics.InputGenerated(seq, 10 + seq * .01, "TCP");
-            metrics.State(St(4), 10.2, "TCP");
-            Assert.AreEqual(1, metrics.AckSamples);
+            metrics.State(St(4), 10.2, 10.2, "TCP");
+            Assert.AreEqual(1, metrics.AckSamples, "the breakdown uses the named sequence only");
+            Assert.AreEqual(4, metrics.CumSamples, "skipped 1..3 are sampled at the STATE that first covered them");
             Assert.AreEqual(3u, metrics.SkippedSequences);
             Assert.AreEqual(4u, metrics.LastAcknowledged);
             Assert.AreEqual(160, metrics.Response.Latest, .0001);
-            metrics.State(St(4), 10.3, "TCP");
-            metrics.State(St(2), 10.4, "UDP");
+            Assert.AreEqual((190 + 180 + 170 + 160) / 4.0, metrics.Response.Shown(10.2), .0001, "shown value is the mean, not the shortest sample");
+            Assert.AreEqual(1, metrics.ResponseCoverage, 1e-9);
+            metrics.State(St(4), 10.3, 10.3, "TCP");
+            metrics.State(St(2), 10.4, 10.4, "UDP");
+            Assert.AreEqual(4, metrics.CumSamples, "repeated or older ack: no sample");
+            metrics.State(St(7), 10.5, 10.5, "UDP");
             Assert.AreEqual(1, metrics.AckSamples);
-            metrics.State(St(7), 10.5, "UDP");
-            Assert.AreEqual(1, metrics.AckSamples);
+            Assert.AreEqual(4, metrics.CumSamples, "5..7 were never generated");
             Assert.AreEqual(1, metrics.UnknownAcknowledgements);
             Assert.AreEqual(5u, metrics.SkippedSequences);
         }
@@ -165,7 +169,7 @@ namespace Relay.Tests
             var metrics = new LabMetrics();
             metrics.Reset(0, 4, 100, 30);
             metrics.InputGenerated(1, .1, "UDP");
-            metrics.State(St(1), .2, "UDP");
+            metrics.State(St(1), .2, .2, "UDP");
             metrics.Ping(100, .3, "UDP");
             metrics.Feedback(new PongFeedback { QueueDepth = 3, ExtraTotal = 8 }, .4);
             metrics.Reset(1, 0, 100, 30);
@@ -173,11 +177,10 @@ namespace Relay.Tests
             Assert.AreEqual(0u, metrics.LastAcknowledged);
             Assert.IsFalse(metrics.HasFeedback);
             Assert.IsFalse(metrics.HasBreakdown, "previous match's decomposition is not shown");
-            Assert.IsTrue(double.IsNaN(metrics.LatestRtt("UDP", 1)), "previous match's RTT is not reused");
             Assert.IsTrue(double.IsNaN(metrics.Response.Latest));
             Assert.IsTrue(double.IsNaN(metrics.Rtt.Latest));
             Assert.IsTrue(double.IsNaN(metrics.Interarrival.Latest));
-            metrics.State(St(1), 1.2, "TCP");
+            metrics.State(St(1), 1.2, 1.2, "TCP");
             Assert.AreEqual(0, metrics.AckSamples, "old-match generation timestamp must not survive reset");
             Assert.AreEqual(1, metrics.UnknownAcknowledgements);
             metrics.Clear();
@@ -212,7 +215,7 @@ namespace Relay.Tests
         {
             var metrics = new LabMetrics();
             metrics.Reset(0, 2, 100, 30);
-            metrics.State(St(3), .1, "UDP");
+            metrics.State(St(3), .1, .1, "UDP");
             var text = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
             metrics.WriteCsv(text, new NetworkSimulationSettings(90, 20, 5, 42));
             string csv = text.ToString();
@@ -258,10 +261,10 @@ namespace Relay.Tests
             metrics.Reset(0, 0, 100, 30);
             metrics.InputGenerated(1, .1, "TCP");
             metrics.InputGenerated(8193, .2, "UDP");
-            metrics.State(St(1), .3, "TCP");
+            metrics.State(St(1), .3, .3, "TCP");
             Assert.AreEqual(0, metrics.AckSamples);
             Assert.AreEqual(1, metrics.UnknownAcknowledgements);
-            metrics.State(St(8193), .4, "UDP");
+            metrics.State(St(8193), .4, .4, "UDP");
             Assert.AreEqual(1, metrics.AckSamples);
             Assert.AreEqual(200, metrics.Response.Latest, .0001);
         }
@@ -435,22 +438,20 @@ namespace Relay.Tests
             var metrics = new LabMetrics();
             metrics.Reset(0, 0, 100, 30);
             metrics.InputGenerated(1, .1, "UDP");
-            metrics.Ping(6, .15, "UDP");
-            metrics.State(St(1, 3, 70_000, 250), .193, "UDP");
+            metrics.State(St(1, 3, 70_000, 250), .193, .198, "UDP");
             Assert.IsTrue(metrics.HasBreakdown);
             ResponseBreakdown b = metrics.LastBreakdown;
             Assert.AreEqual(1u, b.Seq);
             Assert.AreEqual(93, b.ResponseMs, 1e-6);
             Assert.AreEqual(70, b.ServerMs, 1e-9, "input_wait_us / 1000");
-            Assert.AreEqual(6, b.NetworkMs, 1e-9, "latest RTT on the room's path");
-            Assert.AreEqual(17, b.ClientMs, 1e-6, "response − server − network");
-            Assert.AreEqual(23, b.OutsideMs, 1e-6, "response − server");
-            Assert.AreEqual(193, b.VisibleMs, 1e-6, "response + interpolation delay");
+            Assert.AreEqual(23, b.NetworkMs, 1e-6, "response − server");
+            Assert.AreEqual(5, b.ClientMs, 1e-6, "arrival → handled on the main thread");
+            Assert.AreEqual(198, b.VisibleMs, 1e-6, "response + client + interpolation delay");
             Assert.AreEqual(2, b.QueueTicks, "(70000 − 250) / 33333 → 2 missed ticks");
             Assert.AreEqual(66.666667, b.QueueMs, 1e-5);
             Assert.AreEqual(3.333333, b.AlignMs, 1e-5);
             Assert.AreEqual(b.ServerMs, b.AlignMs + b.QueueMs, 1e-9, "Server = Align + Queue");
-            Assert.AreEqual("Response 93 ms (표본 100%) = Server 70 (Align 3 · Queue 67) · Network 6 · Client 17 · Visible 193 ms",
+            Assert.AreEqual("Response 93 ms (표본 100%) = Server 70 (Align 3 · Queue 67) + Network 23 · Client 5 · Visible 198 ms",
                 NetworkLabView.BreakdownText(true, b, metrics.ResponseCoverage));
         }
 
@@ -486,43 +487,37 @@ namespace Relay.Tests
             Assert.IsTrue(double.IsNaN(metrics.ResponseCoverage), "nothing sent → unknown");
             StringAssert.Contains("(표본 —)", NetworkLabView.BreakdownText(false, default, metrics.ResponseCoverage));
             for (uint seq = 1; seq <= 4; seq++) metrics.InputGenerated(seq, seq * .01, "UDP");
-            metrics.State(St(2), .1, "UDP"); // seq 1 skipped: no sample
-            metrics.State(St(3), .12, "UDP");
+            metrics.State(St(2), .1, .1, "UDP"); // seq 1 was skipped: sampled here too
+            metrics.State(St(3), .12, .12, "UDP");
             Assert.AreEqual(2, metrics.AckSamples);
-            Assert.AreEqual(.5, metrics.ResponseCoverage, 1e-9);
-            StringAssert.Contains("(표본 50%)", NetworkLabView.BreakdownText(true, metrics.LastBreakdown, metrics.ResponseCoverage));
+            Assert.AreEqual(3, metrics.CumSamples);
+            Assert.AreEqual(.75, metrics.ResponseCoverage, 1e-9);
+            StringAssert.Contains("(표본 75%)", NetworkLabView.BreakdownText(true, metrics.LastBreakdown, metrics.ResponseCoverage));
         }
 
         [Test]
-        public void Breakdown_UnknownPartsStayUnknownNeverZero()
+        public void Breakdown_ClientIsMeasuredFrameWaitAndNeedsNoRtt()
         {
             var metrics = new LabMetrics();
             metrics.Reset(0, 0, 100, 30);
             metrics.InputGenerated(1, .1, "UDP");
-            metrics.Ping(6, .12, "TCP"); // TCP RTT is not the UDP room's path
-            metrics.State(St(1, 3, 40_000), .2, "UDP");
+            metrics.Ping(500, .12, "UDP"); // an unrelated RTT sample must not leak into the split
+            metrics.State(St(1, 3, 40_000), .2, .216, "UDP");
             ResponseBreakdown b = metrics.LastBreakdown;
+            Assert.AreEqual(100, b.ResponseMs, 1e-6, "ends at arrival, not at the frame that handled it");
+            Assert.AreEqual(100, metrics.Response.Latest, 1e-6);
             Assert.AreEqual(40, b.ServerMs, 1e-9);
-            Assert.AreEqual(60, b.OutsideMs, 1e-6, "outside-server part needs no RTT");
-            Assert.IsTrue(double.IsNaN(b.NetworkMs), "no RTT on this path → unknown");
-            Assert.IsTrue(double.IsNaN(b.ClientMs), "client part needs the network part");
-            string text = NetworkLabView.BreakdownText(true, b, metrics.ResponseCoverage);
-            StringAssert.Contains("Server 40", text);
-            StringAssert.Contains("Network —", text);
-            StringAssert.Contains("Client —", text);
+            Assert.AreEqual(60, b.NetworkMs, 1e-6);
+            Assert.AreEqual(16, b.ClientMs, 1e-6);
+            Assert.AreEqual(216, b.VisibleMs, 1e-6);
 
-            // RTT larger than response − server would make the client part negative: shown as unknown.
-            metrics.Ping(80, .25, "UDP");
+            // 도착 시각을 모르면 처리 시각으로 잰다: Client 0.
             metrics.InputGenerated(2, .3, "UDP");
-            metrics.State(St(2, 6, 40_000), .4, "UDP");
-            Assert.AreEqual(80, metrics.LastBreakdown.NetworkMs, 1e-9);
-            Assert.IsTrue(double.IsNaN(metrics.LastBreakdown.ClientMs), "negative remainder is not a measurement");
-
-            // An RTT older than 10 s is not used.
-            metrics.InputGenerated(3, 10.3, "UDP");
-            metrics.State(St(3, 300, 10_000), 10.4, "UDP");
-            Assert.IsTrue(double.IsNaN(metrics.LastBreakdown.NetworkMs));
-            Assert.AreEqual("Response — (표본 —) = Server — (Align — · Queue —) · Network — · Client — · Visible —",
+            metrics.State(St(2, 6, 40_000), double.NaN, .4, "UDP");
+            Assert.AreEqual(100, metrics.LastBreakdown.ResponseMs, 1e-6);
+            Assert.AreEqual(0, metrics.LastBreakdown.ClientMs, 1e-9);
+            Assert.AreEqual(200, metrics.Interarrival.Latest, 1e-6, "interarrival is between arrivals, not between handling frames");
+            Assert.AreEqual("Response — (표본 —) = Server — (Align — · Queue —) + Network — · Client — · Visible —",
                 NetworkLabView.BreakdownText(false, default, double.NaN));
         }
 
@@ -532,8 +527,8 @@ namespace Relay.Tests
             var metrics = new LabMetrics();
             metrics.Reset(0, 0, 100, 30);
             metrics.InputGenerated(1, .1, "TCP");
-            metrics.State(St(1, 3, 30_000), .2, "TCP");
-            metrics.State(St(1, 4, 30_000), .233, "TCP");
+            metrics.State(St(1, 3, 30_000), .2, .2, "TCP");
+            metrics.State(St(1, 4, 30_000), .233, .233, "TCP");
             Assert.AreEqual(1, metrics.AckSamples);
             Assert.AreEqual(100, metrics.LastBreakdown.ResponseMs, 1e-6, "first advancing ack only");
             string csv = Csv(metrics);
@@ -548,7 +543,7 @@ namespace Relay.Tests
             metrics.Reset(0, 1, 100, 30);
             metrics.Ping(12, .05, "UDP");
             metrics.InputGenerated(1, .1, "UDP");
-            metrics.State(St(1, 3, 70_000, 1_500), .2, "UDP");
+            metrics.State(St(1, 3, 70_000, 1_500), .2, .2, "UDP");
             metrics.Feedback(new PongFeedback { Tick = 15, QueueDepth = 1, WindowTicks = 15, QueueDepthSum = 21, QueueDepthMax = 3 }, .3);
             metrics.Feedback(new PongFeedback { Tick = 30, WindowTicks = 0 }, .4);
             string[] lines = Csv(metrics).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -564,7 +559,9 @@ namespace Relay.Tests
             Assert.AreEqual("1", wait[12], "seq of the acked input");
             Assert.AreEqual("3.333333", Row(lines, "server_align_ms", 0)[11]);
             Assert.AreEqual("66.666667", Row(lines, "server_queue_ms", 0)[11]);
-            Assert.AreEqual("30.000000", Row(lines, "outside_ms", 0)[11]);
+            Assert.AreEqual("30.000000", Row(lines, "network_ms", 0)[11]);
+            Assert.AreEqual("0.000000", Row(lines, "client_wait_ms", 0)[11]);
+            Assert.AreEqual("100.000000", Row(lines, "input_response_cum_ms", 0)[11]);
             Assert.AreEqual("200.000000", Row(lines, "visible_ms", 0)[11]);
             string[] mean = Row(lines, "queue_window_mean", 0);
             Assert.AreEqual("TCP", mean[2]);
@@ -574,6 +571,19 @@ namespace Relay.Tests
             Assert.AreEqual("0", emptyMean[10], "empty window: no mean");
             Assert.AreEqual("", emptyMean[11]);
             Assert.AreEqual("", Row(lines, "queue_window_max", 1)[11]);
+        }
+
+        [Test]
+        public void InterpolationStep_MovesOneTickAndStaysInsideZeroToMax()
+        {
+            const double tick = 1.0 / 30;
+            Assert.AreEqual(2 * tick, GameManager.SteppedInterpolation(.1f, -1, tick), 1e-6, "100 ms is 3 ticks → 2 ticks");
+            Assert.AreEqual(4 * tick, GameManager.SteppedInterpolation(.1f, 1, tick), 1e-6);
+            Assert.AreEqual(0, GameManager.SteppedInterpolation((float)tick, -1, tick), 1e-9);
+            Assert.AreEqual(0, GameManager.SteppedInterpolation(0f, -1, tick), 1e-9, "never negative");
+            Assert.AreEqual(.3, GameManager.SteppedInterpolation(.3f, 1, tick), 1e-6, "capped at the Inspector range");
+            Assert.AreEqual(8 * tick, GameManager.SteppedInterpolation(.3f, -1, tick), 1e-6, "steps back down from the cap");
+            Assert.AreEqual(2 * tick, GameManager.SteppedInterpolation(.05f, 0, tick), 1e-6, "an off-grid -interpMs value snaps to the nearest tick");
         }
 
         [Test]

@@ -39,7 +39,8 @@ namespace Relay.Session
         void OnMatchStart(uint startTick);
         void OnMatchEnd(byte reason);
         void OnRematchVoted(int slot);
-        void OnGameOut(byte[] payload);
+        /// <param name="arrivalMs">이 데이터가 도착한 시각(RelayClock ms, 수신 스레드 기준 · 흉내 낸 지연 포함). 모르면 NaN.</param>
+        void OnGameOut(byte[] payload, double arrivalMs);
 
         /// <summary>방에서 나왔다(나가기 · 연결 끊김). 화면을 지운다.</summary>
         void OnLeftRoom();
