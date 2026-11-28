@@ -101,6 +101,9 @@ namespace Relay.Lobby
         public void Tick()
         {
             double now = Time.realtimeSinceStartupAsDouble;
+            // -lobbyTab N: 화면을 찍을 때까지 로비의 그 탭을 열어 둔다(0 방 목록 · 1 방 만들기 · 2 서버 연결 · 3 Network Simulation). 화면 확인용.
+            if (!_shotRequested && _welcomed && _lobby.State == LobbyState.Lobby && _lobby.Options.GetInt("-lobbyTab") is int tab)
+                _lobby.View.SelectTab(tab);
             TryAutoplay();
             if (_shotTime >= 0 && !_shotRequested && now >= _shotTime)
             {

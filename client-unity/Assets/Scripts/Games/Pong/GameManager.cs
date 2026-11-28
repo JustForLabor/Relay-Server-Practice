@@ -68,6 +68,11 @@ namespace Pong.Game
         private bool _inRoom;
         private bool _inMatch;
         private bool _labOpen;
+        /// <summary>방 만들기 화면의 "Opponent"(또는 -vsBot). 켜면 내가 만든 방에 이 프로그램의 봇이 들어온다.</summary>
+        private bool _vsBot;
+        /// <summary>방금 보낸 CREATE_ROOM이 봇 상대 방인가. 다음 ROOM_JOINED에서 쓰고 지운다.</summary>
+        private bool _botRoomPending;
+        private PongBotPeer _botPeer;
         private uint _inputSeq;
         private double _nextInputDeadline;
         private double _tickInterval = 1.0 / PongIds.TickHz;
@@ -132,6 +137,7 @@ namespace Pong.Game
             _csvAt = o.GetFloat("-csvAt") ?? -1;
             if (o.GetFloat("-interpMs") is float interpMs) interpolationDelay = Mathf.Clamp(interpMs / 1000f, 0f, MaxInterpolationDelay);
             _labOpen = o.Has("-labOpen"); // 자동 실행에서 지표 패널을 연 채로 화면을 찍을 때
+            _vsBot = o.Has("-vsBot");
             if (o.Has("-bot"))
                 _bot = new PongBot(System.Environment.TickCount);
             _view = new PongView(fieldCamera, uiRoot, OnRematchClicked, () => _session.LeaveRoom(), ToggleLab);
@@ -175,7 +181,11 @@ namespace Pong.Game
             };
         }
 
-        public byte[] CreateSettings() => InspectorSettings().ToBytes();
+        public byte[] CreateSettings()
+        {
+            _botRoomPending = _vsBot;
+            return InspectorSettings().ToBytes();
+        }
 
         public string ValidateSettings() => InspectorSettings().Validate();
 
@@ -192,6 +202,18 @@ namespace Pong.Game
             UiKit.Tooltip(choice, "서버가 입력 큐를 처리하는 전략입니다. 방 생성 시 정하며 모든 플레이어에게 적용됩니다.");
             UiKit.Width(UiKit.Button(row, "다음", () => { input_policy = (input_policy + 1) % 5; refresh(); }), 70);
             refresh();
+
+            Text opponentTitle = UiKit.Label(parent, "Opponent · 내 PC", 18);
+            UiKit.Tooltip(opponentTitle, "봇을 고르면 이 프로그램이 서버에 한 번 더 접속해 내가 만든 방에 들어옵니다. 서버에게는 보통 플레이어와 같습니다.");
+            RectTransform opponentRow = UiKit.Row(parent, 38);
+            UiKit.Width(UiKit.Label(opponentRow, "Player 2", 17), 100);
+            Text opponent = null;
+            Action refreshOpponent = () => opponent.text = _vsBot ? "봇" : "사람";
+            UiKit.Width(UiKit.Button(opponentRow, "이전", () => { _vsBot = !_vsBot; refreshOpponent(); }), 70);
+            opponent = UiKit.Label(opponentRow, "", 20, TextAnchor.MiddleCenter);
+            UiKit.Tooltip(opponent, "사람: 다른 플레이어가 들어올 때까지 기다립니다. 봇: 방을 만들면 바로 봇이 들어와 경기가 시작됩니다.");
+            UiKit.Width(UiKit.Button(opponentRow, "다음", () => { _vsBot = !_vsBot; refreshOpponent(); }), 70);
+            refreshOpponent();
         }
 
         // ---- 로비가 알려 주는 일 ----
@@ -212,6 +234,21 @@ namespace Pong.Game
             _view.SetBanner("");
             _view.DrawInitial();
             PushViewMetrics();
+            StopBotPeer();
+            // 내가 방금 만든, 나 혼자 있는 방일 때만 봇을 부른다. 남의 방에 들어간 경우에는 부르지 않는다.
+            if (_botRoomPending && joined.PlayerMask == 1 << joined.MySlot)
+            {
+                int hz = _session.Game != null && _session.Game.TickHz > 0 ? _session.Game.TickHz : PongIds.TickHz;
+                _botPeer = new PongBotPeer(_session.Host, _session.Port, joined, _rules, hz);
+                _session.Log.Write($"bot opponent: connecting to {_session.Host}:{_session.Port} for room {joined.RoomId}");
+            }
+            _botRoomPending = false;
+        }
+
+        private void StopBotPeer()
+        {
+            _botPeer?.Dispose();
+            _botPeer = null;
         }
 
         /// <summary>시안의 지표 줄을 실제 값으로 채운다. 표본이 없으면 "—"로 둔다.</summary>
@@ -332,6 +369,7 @@ namespace Pong.Game
             _buffer.Clear();
             _view.HideResult();
             _view.SetFieldVisible(false);
+            StopBotPeer();
         }
 
         private void OnRematchClicked() => _session.Rematch();
@@ -349,6 +387,15 @@ namespace Pong.Game
         private void Update()
         {
             double now = Now;
+            if (_botPeer != null)
+            {
+                _botPeer.Tick(now);
+                if (_botPeer.Failure != null)
+                {
+                    _session.ShowError(_botPeer.Failure);
+                    StopBotPeer();
+                }
+            }
             bool showMetrics = _inRoom && _labOpen;
             _labView?.SetVisible(showMetrics);
             if (_inRoom)
@@ -443,6 +490,7 @@ namespace Pong.Game
         private void OnApplicationQuit()
         {
             if (_csvFlag != null && _metrics.Started) ExportCsv(AutomaticCsvPath());
+            StopBotPeer();
         }
 
         private byte ReadAxis()

@@ -18,6 +18,10 @@ namespace Relay.Session
         /// <summary>이 연결에 적용한 네트워크 조건. 접속 중에는 바뀌지 않는다.</summary>
         NetworkSimulationSettings Simulation { get; }
 
+        /// <summary>접속한 서버 주소 · 포트. 게임이 같은 서버에 봇 상대를 접속시킬 때 쓴다.</summary>
+        string Host { get; }
+        int Port { get; }
+
         /// <summary>WELCOME에서 받은 이 게임의 정보(인원 · tick_hz). WELCOME 전이거나 서버에 없으면 null.</summary>
         GameInfo Game { get; }
 
