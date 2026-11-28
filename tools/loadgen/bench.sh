@@ -158,11 +158,13 @@ start_server() { # 폴더
 # 정책은 POLICY, 지연 흔들림(jitter)은 JIT(ms, 기본 0)로 준다. JIT가 0이 아니면 회차 이름에 _jNN이 붙는다.
 # ATTEMPT가 1 이상이면 앞 시도의 폴더를 _invalidN으로 옮겨 두고 같은 이름으로 다시 잰다.
 run_one() {
-    local scen=$1 rep=$2 mode=$3 bots=$4 delay=$5 loss=$6 jit=${JIT:-0}
+    local scen=$1 rep=$2 mode=$3 bots=$4 delay=$5 loss=$6 jit=${JIT:-0} red=${RED:-4}
     shift 6
-    local name d ramp status=ok lrc src la0 la1 jtag="" start phase=0 seed
+    local name d ramp status=ok lrc src la0 la1 jtag="" ktag="" start phase=0 seed
     [ "$jit" != 0 ] && jtag=$(printf '_j%02d' "$jit")
-    name=$(printf '%s_p%d_b%04d_d%02d%s_l%s_r%d' "$mode" "$POLICY" "$bots" "$delay" "$jtag" "$loss" "$rep")
+    # UDP 묶음에 넣는 입력 수(RED, 기본 4)가 기본과 다르면 회차 이름에 _kN이 붙는다
+    [ "$red" != 4 ] && ktag="_k$red"
+    name=$(printf '%s_p%d_b%04d_d%02d%s%s_l%s_r%d' "$mode" "$POLICY" "$bots" "$delay" "$jtag" "$ktag" "$loss" "$rep")
     d="$OUT/$scen/$name"
     if [ "$ATTEMPT" -gt 0 ] && [ -d "$d" ]; then
         rm -rf "${d}_invalid$ATTEMPT" && mv "$d" "${d}_invalid$ATTEMPT"
@@ -184,7 +186,7 @@ run_one() {
     if [ "$status" = ok ]; then
         log "$scen $name 시작 (순번 $RUN_INDEX, 시도 $ATTEMPT, 측정 ${DUR}s, ramp ${ramp}s, loadavg $la0)"
         timeout $((DUR + ramp + WARMUP + 60)) "$LG" --port $PORT --bots "$bots" --mode "$mode" \
-            --duration "$DUR" --ramp "$ramp" --warmup $WARMUP --seed "$rep" --input-policy "$POLICY" \
+            --duration "$DUR" --ramp "$ramp" --warmup $WARMUP --seed "$rep" --input-policy "$POLICY" --redundancy "$red" \
             --out "$d/loadgen.json" "$@" 2>"$d/loadgen.log"
         lrc=$?
         if ! kill -0 $SPID 2>/dev/null; then
@@ -207,15 +209,15 @@ run_one() {
     la1=$(cut -d' ' -f1-3 /proc/loadavg)
     seed=$NETEM_SEED # 아래에서 규칙을 지우면 null로 돌아간다
     netem 0 0
-    printf '{"scenario":"%s","run":"%s","rep":%d,"mode":"%s","bots":%d,"delay_ms":%d,"jitter_ms":%d,"loss_pct":%s,"input_policy":%d,"duration_s":%d,"ramp_s":%d,"warmup_s":%d,"status":"%s","extra_args":"%s","loadavg_start":"%s","loadavg_end":"%s","run_index":%d,"attempt":%d,"start_utc":"%s","phase_spread":%d,"netem_seed":%s,"git_commit":"%s","git_dirty_files":%s,"server_bin_sha256":"%s","server_src_sha256":"%s","loadgen_src_sha256":"%s"}\n' \
-        "$scen" "$name" "$rep" "$mode" "$bots" "$delay" "$jit" "$loss" "$POLICY" "$DUR" "$ramp" "$WARMUP" \
+    printf '{"scenario":"%s","run":"%s","rep":%d,"mode":"%s","bots":%d,"delay_ms":%d,"jitter_ms":%d,"loss_pct":%s,"input_policy":%d,"input_redundancy":%d,"duration_s":%d,"ramp_s":%d,"warmup_s":%d,"status":"%s","extra_args":"%s","loadavg_start":"%s","loadavg_end":"%s","run_index":%d,"attempt":%d,"start_utc":"%s","phase_spread":%d,"netem_seed":%s,"git_commit":"%s","git_dirty_files":%s,"server_bin_sha256":"%s","server_src_sha256":"%s","loadgen_src_sha256":"%s"}\n' \
+        "$scen" "$name" "$rep" "$mode" "$bots" "$delay" "$jit" "$loss" "$POLICY" "$red" "$DUR" "$ramp" "$WARMUP" \
         "$status" "$*" "$la0" "$la1" "$RUN_INDEX" "$ATTEMPT" "$start" "$phase" "$seed" \
         "$GIT_COMMIT" "$GIT_DIRTY" "$SRV_BIN_SHA" "$SRV_SRC_SHA" "$LG_SRC_SHA" >"$d/meta.json"
     # 유효 조건(summarize.py validity): 어기면 status가 stalled가 되고 까닭이 invalid_reasons에 적힌다
     status=$(python3 "$SUMMARIZE" --validate "$d") || { log "유효 조건 검사 실패: $d"; status=validate_failed; }
     log "$scen $name 끝: $status $(tail -1 "$d/loadgen.log" 2>/dev/null)"
     if [ "$status" != ok ] && [ "$scen" != S1 ]; then
-        RETRY+=("$POLICY $jit $scen $rep $mode $bots $delay $loss $*")
+        RETRY+=("$POLICY $jit $red $scen $rep $mode $bots $delay $loss $*")
     fi
     sleep 2
 }
@@ -278,10 +280,35 @@ cells_s3() {
     done
 }
 
+# 입력을 겹쳐 보내는 개수: UDP 묶음에 방금 입력만(1) · 직전 1개 더(2) · 직전 3개 더(4, 기본)를 넣는다.
+# 손실이 있을 때 겹쳐 보내기가 얼마나 메우는지와 그 값(올려 보내는 바이트)을 본다.
+cells_s4() {
+    local pol loss red
+    for pol in $POLICIES; do
+        for loss in 1 5; do
+            for red in 1 2 4; do
+                CELLS+=("S4 udp 20 $loss 0 $pol $red")
+            done
+        done
+    done
+}
+
+# 지연 크기: 한 방향 5 · 20 · 50ms(왕복 10 · 40 · 100ms), 손실 1%. 지연이 커질 때 응답 시간이 어떻게 느는지 본다.
+cells_s5() {
+    local pol delay mode
+    for pol in $POLICIES; do
+        for delay in 5 20 50; do
+            for mode in tcp udp; do
+                CELLS+=("S5 $mode $delay 1 0 $pol")
+            done
+        done
+    done
+}
+
 # 모은 칸(봇 200)을 회차마다 회차 번호를 시드로 섞어 잰다. 시드가 고정이라 다시 실행해도 순서가 같다.
 run_cells() {
     [ ${#CELLS[@]} -eq 0 ] && return
-    local rep cell scen mode delay loss jit order extra=()
+    local rep cell scen mode delay loss jit red order extra=()
     [ "$PHASE_SPREAD" = 1 ] && extra=(--phase-spread)
     for rep in $(seq "$REPS"); do
         mapfile -t order < <(printf '%s\n' "${CELLS[@]}" | python3 -c '
@@ -291,24 +318,24 @@ random.Random(int(sys.argv[1])).shuffle(cells)
 print("\n".join(cells))' "$rep")
         log "회차 $rep 순서(${#order[@]}칸): $(printf '[%s] ' "${order[@]}")"
         for cell in "${order[@]}"; do
-            read -r scen mode delay loss jit POLICY <<<"$cell"
-            JIT=$jit run_one "$scen" "$rep" "$mode" 200 "$delay" "$loss" "${extra[@]}"
+            read -r scen mode delay loss jit POLICY red <<<"$cell"
+            JIT=$jit RED=${red:-4} run_one "$scen" "$rep" "$mode" 200 "$delay" "$loss" "${extra[@]}"
         done
     done
 }
 
 # 무효 · 실패 회차를 같은 시드로 다시 잰다. 다시 잰 것이 또 무효면 MAX_RETRY번까지 되풀이한다.
 retry_invalid() {
-    local first=${#RETRY[@]} reruns=0 round entry pending jit scen rep mode bots delay loss extra
+    local first=${#RETRY[@]} reruns=0 round entry pending jit red scen rep mode bots delay loss extra
     for round in $(seq "$MAX_RETRY"); do
         [ ${#RETRY[@]} -eq 0 ] && break
         pending=("${RETRY[@]}")
         RETRY=()
         log "무효 회차 ${#pending[@]}개를 다시 잰다 (${round}번째)"
         for entry in "${pending[@]}"; do
-            read -r POLICY jit scen rep mode bots delay loss extra <<<"$entry"
+            read -r POLICY jit red scen rep mode bots delay loss extra <<<"$entry"
             # shellcheck disable=SC2086  # extra는 loadgen 인자 여러 개다
-            ATTEMPT=$round JIT=$jit run_one "$scen" "$rep" "$mode" "$bots" "$delay" "$loss" $extra
+            ATTEMPT=$round JIT=$jit RED=$red run_one "$scen" "$rep" "$mode" "$bots" "$delay" "$loss" $extra
             reruns=$((reruns + 1))
         done
     done
@@ -325,6 +352,8 @@ for what in "$@"; do
     s1) s1 ;;
     s2) cells_s2 ;;
     s3) cells_s3 ;;
+    s4) cells_s4 ;;
+    s5) cells_s5 ;;
     all) selfcheck; s1; cells_s2; cells_s3 ;;
     *) log "알 수 없는 시나리오: $what"; exit 2 ;;
     esac

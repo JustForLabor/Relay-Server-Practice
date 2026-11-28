@@ -184,7 +184,7 @@ class SummaryTests(unittest.TestCase):
         for scenario in ['S1', 'S2', 'S3', 'selfcheck']:
             for policy in [0, 4]:
                 row = dict(scenario=scenario, mode='tcp', bots=2, delay_ms=20,
-                           loss_pct=0, jitter_ms=10, input_policy=policy, status='ok')
+                           loss_pct=0, jitter_ms=10, input_policy=policy, input_redundancy=4, status='ok')
                 groups[tuple(row[k] for k in summarize.GROUP)] = [row]
         with tempfile.TemporaryDirectory() as root:
             summarize.write_tables(root, groups)

@@ -38,6 +38,7 @@ typedef struct config {
     uint32_t seed;
     uint8_t win_score;
     uint8_t input_policy;
+    uint8_t redundancy; /* UDP 묶음에 넣는 입력 수(방금 것 포함) 1-4. 기본 4(protocol.md 6.1절) */
     uint8_t phase_spread; /* 1이면 경기마다 첫 입력을 [0, 한 진행) 안에서 봇마다 다르게 미룬다 */
 } config;
 

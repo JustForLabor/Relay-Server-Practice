@@ -44,7 +44,7 @@ BW_COLS = ["bw_tcp_up_bps", "bw_tcp_up_fps", "bw_tcp_up_size", "bw_tcp_down_bps"
            "bw_udp_down_bps", "bw_udp_down_pps", "bw_udp_down_size", "bw_up_bps", "bw_down_bps"]
 
 RUN_COLS = [
-    "scenario", "run", "rep", "mode", "input_policy", "bots", "delay_ms", "jitter_ms", "loss_pct", "status",
+    "scenario", "run", "rep", "mode", "input_policy", "bots", "delay_ms", "jitter_ms", "loss_pct", "input_redundancy", "status",
     "invalid_reasons", "phase_spread", *META_COLS,
     "loadavg_start", "loadavg_end",
     "conn_ok", "conn_fail", "dropped", "udp_bound", "udp_bind_failed", "matches_started",
@@ -94,7 +94,8 @@ AGG_COLS = [
 ]
 # 조건의 분위수(합친 칸)를 summary_agg.csv에 싣는 히스토그램과 분위수
 POOLED_AGG = [(h, q) for h in ("lat_cum", "lat") for q in (0.5, 0.95, 0.99)]
-GROUP = ["scenario", "mode", "bots", "delay_ms", "loss_pct", "jitter_ms", "input_policy"]
+# input_redundancy는 맨 뒤에 둔다: 앞 자리 번호(k[0]-k[6])를 쓰는 표 코드가 그대로 맞는다
+GROUP = ["scenario", "mode", "bots", "delay_ms", "loss_pct", "jitter_ms", "input_policy", "input_redundancy"]
 
 
 def hist_quantile(h, q):
@@ -276,6 +277,7 @@ def run_row(run_dir):
         row["run"] = folder
     row["jitter_ms"] = meta.get("jitter_ms", 0)  # 흔들림 조건 전의 회차에는 없다(= 0)
     row["input_policy"] = meta.get("input_policy", 1)  # historical server was CatchUp
+    row["input_redundancy"] = meta.get("input_redundancy", 4)  # UDP 묶음 입력 수. 옛 회차는 명세의 4
     for key in META_COLS + ["phase_spread"]:
         value = meta.get(key)
         row[key] = value if value is not None else ""
@@ -527,6 +529,10 @@ def write_tables(root, groups):
                 key=lambda kv: (float(kv[0][4]), kv[0][1], kv[0][6]))
     s3 = sorted(((k, rs) for k, rs in groups.items() if k[0] == "S3"),
                 key=lambda kv: (int(kv[0][5]), kv[0][1], kv[0][6]))
+    s4 = sorted(((k, rs) for k, rs in groups.items() if k[0] == "S4"),
+                key=lambda kv: (float(kv[0][4]), kv[0][6], kv[0][7]))
+    s5 = sorted(((k, rs) for k, rs in groups.items() if k[0] == "S5"),
+                key=lambda kv: (kv[0][1], kv[0][6], int(kv[0][3])))
     net = s2 + s3
     out = ["# 측정 표 (summarize.py가 만듦, 손으로 고치지 않는다)", "",
            "읽는 법:",
@@ -584,6 +590,35 @@ def write_tables(root, groups):
     if s3:
         out += ["## S3 지연 흔들림 (봇 200, netem 지연 20ms ± 흔들림, 손실 0)", ""]
         out += main_table(s3, "흔들림 ms", lambda k, rs: k[5])
+        out.append("")
+    if s4:
+        out += ["## S4 입력 겹쳐 보내기 개수 (udp, 봇 200, netem 지연 20ms)", "",
+                "UDP 데이터그램 하나에 넣는 입력 수(방금 입력 포함). 4가 명세의 기본이다. "
+                "올림 B/s는 서버가 받은 애플리케이션 바이트를 플레이어-초로 나눈 값이다.", ""]
+        out += table(s4, [
+            ("정책", lambda k, rs: policy_label(k)), ("손실 %", lambda k, rs: k[4]),
+            ("묶음 입력 수", lambda k, rs: k[7]), ("정상 회차 / 시도", lambda k, rs: reps_cell(rs)),
+            mean_col("누적 확인 응답 평균 ms", "lat_cum_mean"),
+            q_col("누적 확인 응답 p99 ms", "lat_cum", 0.99),
+            mean_col("큐 대기 평균 ms", "queue_wait_mean"),
+            mean_col("패들 위치 오차 px / 1000 플레이어 진행", "paddle_err_pk"),
+            mean_col("반복 / 1000 플레이어 진행", "repeated_pk"),
+            mean_col("올림 B/s (플레이어 1명)", "bw_up_bps"),
+        ])
+        out.append("")
+    if s5:
+        out += ["## S5 지연 크기 (봇 200, 손실 1%)", "",
+                "netem 지연은 한 방향 값이다. 왕복은 그 두 배다.", ""]
+        out += table(s5, [
+            ("정책", lambda k, rs: policy_label(k)), ("방식", lambda k, rs: k[1]),
+            ("netem 지연 ms", lambda k, rs: k[3]), ("정상 회차 / 시도", lambda k, rs: reps_cell(rs)),
+            mean_col("누적 확인 응답 평균 ms", "lat_cum_mean"),
+            q_col("누적 확인 응답 p99 ms", "lat_cum", 0.99),
+            mean_col("RTT 평균 ms", "rtt_mean"),
+            mean_col("진행 맞춤 평균 ms", "align_mean"),
+            mean_col("큐 대기 평균 ms", "queue_wait_mean"),
+            mean_col("패들 위치 오차 px / 1000 플레이어 진행", "paddle_err_pk"),
+        ])
         out.append("")
     if net:
         out += ["## 응답 분해 (S2 · S3, 평균으로 닫는다)", "",

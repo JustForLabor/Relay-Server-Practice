@@ -202,7 +202,9 @@ static void send_inputs(bot *b, uint64_t now)
         b->axis[seq % SEQ_RING] = axis;
         if (g.cfg.mode == MODE_UDP) {
             /* 묶음: 방금 입력과 그 앞 최대 3개, 오래된 것부터 (6.1절) */
-            uint32_t first = seq > PONG_BUNDLE_MAX - 1 ? seq - (PONG_BUNDLE_MAX - 1) : 1;
+            /* 겹쳐 보내는 개수는 --redundancy로 줄일 수 있다(실험용). 기본은 명세의 4개 */
+            uint32_t keep = g.cfg.redundancy ? g.cfg.redundancy : PONG_BUNDLE_MAX;
+            uint32_t first = seq > keep - 1 ? seq - (keep - 1) : 1;
             uint8_t p[1 + 5 * PONG_BUNDLE_MAX];
             uint8_t n = (uint8_t)(seq - first + 1);
             p[0] = n;

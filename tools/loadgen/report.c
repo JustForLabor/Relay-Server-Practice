@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "lg.h"
+#include "proto.h"
 
 static const char *const FAIL_NAMES[F_COUNT] = {
     "socket", "connect", "server_full", "closed", "protocol", "tool_tx_overflow", "no_welcome",
@@ -40,10 +41,11 @@ int report_write(const char *path, double window_s, double cpu_user_s, double cp
     fprintf(f,
             "{\n  \"config\":{\"host\":\"%s\",\"port\":%u,\"bots\":%u,\"mode\":\"%s\","
             "\"duration_s\":%.1f,\"ramp_s\":%.1f,\"warmup_s\":%.1f,\"seed\":%u,\"win_score\":%u,"
-            "\"input_policy\":%u,\"phase_spread\":%u,\"tick_hz\":%d},\n",
+            "\"input_policy\":%u,\"phase_spread\":%u,\"redundancy\":%u,\"tick_hz\":%d},\n",
             c->host, (unsigned)c->port, c->bots, c->mode == MODE_UDP ? "udp" : "tcp",
             c->duration_s, c->ramp_s, c->warmup_s, c->seed, (unsigned)c->win_score,
-            (unsigned)c->input_policy, (unsigned)c->phase_spread, TICK_HZ);
+            (unsigned)c->input_policy, (unsigned)c->phase_spread,
+            (unsigned)(c->redundancy ? c->redundancy : PONG_BUNDLE_MAX), TICK_HZ);
     fprintf(f, "  \"window_s\":%.3f,\"window_unix_ms\":[%llu,%llu],\n", window_s,
             (unsigned long long)g.win_unix_ms[0], (unsigned long long)g.win_unix_ms[1]);
     fprintf(f, "  \"connect\":{\"ok\":%llu,\"fail\":%llu,\"fail_reasons\":",

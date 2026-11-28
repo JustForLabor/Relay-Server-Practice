@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "lg.h"
+#include "proto.h"
 
 #define MAX_EVENTS 1024
 #define S_TO_NS(s) ((uint64_t)((s) * 1e9))
@@ -54,7 +55,8 @@ static void usage(void)
 {
     fprintf(stderr, "usage: loadgen --bots N [--host H] [--port P] [--mode tcp|udp] [--duration S]\n"
                     "               [--ramp S] [--warmup S] [--out FILE] [--seed X] [--win-score W]\n"
-                    "               [--input-policy 0..4] (default 0 FIFO) [--phase-spread]\n");
+                    "               [--input-policy 0..4] (default 0 FIFO) [--phase-spread]\n"
+                    "               [--redundancy 1..4] (UDP inputs per datagram, default 4)\n");
 }
 
 static int parse_num(const char *s, double lo, double hi, double *out)
@@ -93,6 +95,9 @@ static int parse_args(int argc, char **argv, config *c)
         i++;
         if (strcmp(k, "--host") == 0) {
             c->host = a;
+        } else if (strcmp(k, "--redundancy") == 0 && parse_num(a, 1, PONG_BUNDLE_MAX, &v) == 0 &&
+                   v == (double)(uint8_t)v) {
+            c->redundancy = (uint8_t)v;
         } else if (strcmp(k, "--port") == 0 && parse_num(a, 1, 65535, &v) == 0) {
             c->port = (uint16_t)v;
         } else if (strcmp(k, "--bots") == 0 && parse_num(a, 1, 1000000, &v) == 0) {
