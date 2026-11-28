@@ -1,0 +1,1 @@
+loadgen: bots=200 policy=1 ok=200 fail=0 matches=100 states=178207 lat_cum_p50=117.9ms lat_cum_p99=151.0ms lat_exact_p50=117.7ms rtt_p50=100.10ms tool_cpu=6% -> /src/docs/report-data/v6/S5/udp_p1_b0200_d50_l1_r3/loadgen.json

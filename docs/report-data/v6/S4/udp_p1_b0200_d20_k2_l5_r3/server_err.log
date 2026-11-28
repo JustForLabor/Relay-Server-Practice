@@ -1,0 +1,2 @@
+max conns 65520, udp on, stats every 1 s, quiet
+shutting down: 12 connections, 11 rooms
