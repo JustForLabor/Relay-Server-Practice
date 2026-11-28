@@ -97,6 +97,14 @@ namespace Pong.Game
             metricsButton.onClick.AddListener(() => onMetrics?.Invoke());
             MatchHud.Text(_design, "MetricsLabel", "Metrics", 1110, 38, 18, MatchHud.Ink);
             UiKit.Tooltip(metricsButton, "상세 지표 · CSV 저장");
+            // 경기 중에도 방에서 나갈 수 있어야 한다: 결과 화면의 나가기는 경기가 끝나야 보인다.
+            Image leaveChip = MatchHud.Box(_design, "LeaveChip", 972, 28, 108, 44, MatchHud.Panel);
+            leaveChip.raycastTarget = true;
+            Button leaveButton = leaveChip.gameObject.AddComponent<Button>();
+            leaveButton.targetGraphic = leaveChip;
+            leaveButton.onClick.AddListener(() => onLeave());
+            MatchHud.Text(_design, "LeaveLabel", "나가기", 990, 38, 18, MatchHud.Ink);
+            UiKit.Tooltip(leaveButton, "방에서 나가 로비로 돌아갑니다. 경기 중이면 경기가 끝납니다.");
 
             _field = MatchHud.Rect(_design, "PongField", MatchHud.FieldX, MatchHud.FieldY,
                 MatchHud.FieldW, MatchHud.FieldH);
@@ -126,7 +134,7 @@ namespace Pong.Game
             _rtt = new MiniMetric(_design, "RTT", " ms", 64, MatchHud.Accent, 100,
                 "Ping 왕복 시간 · 수신 스레드 도착 기준, 화면 프레임 대기 제외 · UDP 방은 UDP PING, 로비 · TCP 방은 TCP PING · 최근 10초");
             _response = new MiniMetric(_design, "Input Response Time", " ms", 356, MatchHud.Mine, 100,
-                "입력 생성부터 같은 seq의 STATE ack 수신까지. 단방향 지연이나 렌더 지연이 아닙니다.");
+                "입력을 만든 때부터 그 입력의 결과가 처음 보인 STATE가 도착할 때까지 · 최근 1초 평균. 단방향 지연이나 렌더 지연이 아닙니다.");
             _interarrival = new MiniMetric(_design, "State Interarrival", " ms", 648, MatchHud.Accent, 60,
                 "클라이언트가 연속 STATE를 받은 간격 · 최근 10초");
             _queue = new MiniMetric(_design, "Input Queue", "", 940, MatchHud.Accent, 4,
