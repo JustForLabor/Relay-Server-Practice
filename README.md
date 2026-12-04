@@ -18,7 +18,7 @@ C로 직접 만든 게임 서버와 그 서버로 인터넷 대전을 하는 Uni
 8. [Unity 클라이언트 빌드](#unity-클라이언트-빌드)
 9. [저장소 구성](#저장소-구성)
 10. [문서](#문서)
-11. [참고 자료와 AI 사용](#참고-자료와-ai-사용)
+11. [참고 자료](#참고-자료)
 12. [라이선스](#라이선스)
 
 ## 무엇을 만들었나
@@ -158,15 +158,14 @@ Unity.exe -batchmode -quit -projectPath client-unity -executeMethod Relay.Editor
 | [프로토콜](docs/protocol.md) | 메시지 형식, 순서, 방 규칙, 입력 방식 |
 | [설계 결정](docs/adr/) | 전송 방식, 게임 인터페이스를 정한 이유 |
 | [측정 원자료](docs/report-data/README.md) | 보고서 표의 원자료. 기준 자료는 v6, 실제 인터넷 측정은 cloud |
-| [참고 자료와 외부 코드](docs/REFERENCES.md) | 외부 파일과 라이브러리, 착안한 공개 자료, AI 사용 고지 |
+| [참고 자료와 외부 코드](docs/REFERENCES.md) | 외부 파일과 라이브러리, 착안한 공개 자료 |
 
-## 참고 자료와 AI 사용
+## 참고 자료
 
 - 복사해 붙인 외부 코드는 없다. 서버, 부하 도구, 클라이언트의 소스는 이 프로젝트에서 새로 썼다.
 - 외부 라이브러리는 [uthash](https://github.com/troydhanson/uthash) 2.3.0(BSD) 하나이고, 저장소에 넣지 않고 빌드할 때 내려받는다. Unity 클라이언트는 Unity, Input System, UGUI, URP 패키지를 쓴다.
 - 저장소에 그대로 포함된 외부 파일은 글꼴 3개(SUIT, Barlow Condensed, SIL Open Font License 1.1)뿐이다.
 - 입력 방식 다섯 가지는 공개된 게임 강연과 문서의 생각에서 착안해 새로 정한 규칙이다. 원본과 같은 점과 다른 점을 적어 두었다.
-- 코드, 테스트, 문서 초안은 AI 코딩 에이전트(Anthropic Claude)가 작성했다. 사람은 무엇을 만들지와 설계 결정, 직접 플레이 확인, 측정 결과 해석을 맡았다.
 
 출처와 자세한 내용은 [참고 자료와 외부 코드](docs/REFERENCES.md)에 있다.
 
