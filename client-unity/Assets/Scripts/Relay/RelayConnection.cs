@@ -139,7 +139,7 @@ namespace Relay.Net
 
         private void Run(string host, int port, int connectTimeoutMs)
         {
-            string reason = "서버가 연결을 닫았습니다";
+            string reason = "서버가 연결을 끊었습니다";
             try
             {
                 _client = new TcpClient { NoDelay = true }; // 1/30초마다 가는 작은 입력을 Nagle이 묶지 않게
@@ -172,7 +172,7 @@ namespace Relay.Net
             }
             catch (ProtocolException ex)
             {
-                reason = "서버와 주고받은 메시지가 잘못되었습니다: " + ex.Message;
+                reason = "서버와 주고받은 메시지에 오류가 있습니다: " + ex.Message;
             }
             catch (AggregateException ex)
             {

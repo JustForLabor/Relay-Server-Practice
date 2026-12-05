@@ -52,7 +52,7 @@ namespace Pong.Game
                 switch (e.Kind)
                 {
                     case RelayEventKind.Closed:
-                        Failure = "봇 연결이 끊겼습니다: " + e.Reason;
+                        Failure = "봇과 서버의 연결이 끊겼습니다: " + e.Reason;
                         return;
                     case RelayEventKind.UdpFailed:
                         Failure = "봇이 UDP로 연결하지 못했습니다: " + e.Reason;

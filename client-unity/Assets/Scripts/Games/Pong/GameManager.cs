@@ -141,7 +141,7 @@ namespace Pong.Game
             if (o.Has("-inputPolicy"))
             {
                 if (PongPolicies.TryParse(o.Get("-inputPolicy"), out int policy)) input_policy = policy;
-                else policyError = "-inputPolicy: FIFO|CatchUp|Deadline|BudgetBurst|Adaptive 또는 0–4";
+                else policyError = "-inputPolicy에는 FIFO, CatchUp, Deadline, BudgetBurst, Adaptive 중 하나나 0-4 사이 숫자를 넣으세요";
             }
             _csvFlag = o.Get("-csv");
             _csvAt = o.GetFloat("-csvAt") ?? -1;
@@ -199,11 +199,11 @@ namespace Pong.Game
 
         private static readonly string[] PolicyMeanings =
         {
-            "서버는 한 tick에 입력을 하나만 씁니다. 큐가 비면 마지막 입력(위, 아래, 멈춤)을 한 번 더 씁니다.",
-            "입력이 밀리면 서버가 한 tick에 두 개씩 씁니다.",
+            "서버가 한 tick에 입력을 하나씩 처리합니다. 큐가 비면 마지막 입력(위, 아래, 멈춤)을 한 번 더 처리합니다.",
+            "입력이 밀리면 서버가 한 tick에 입력을 두 개씩 처리합니다.",
             "서버가 오래된 입력을 버리고 최근 입력 하나만 남깁니다.",
-            "못 쓴 tick만큼 이동이 쌓였다가 한 번에 반영됩니다. 큐가 비면 패들이 멈춥니다.",
-            "서버 처리는 FIFO + Hold와 같습니다. 대신 클라이언트가 큐 길이를 보고 보내는 속도를 맞춥니다.",
+            "서버가 처리하지 못한 tick의 이동을 모았다가 한 번에 반영합니다. 큐가 비면 패들이 멈춥니다.",
+            "서버는 FIFO + Hold와 같은 방식으로 입력을 처리합니다. 클라이언트가 큐 길이에 맞춰 입력을 보내는 속도를 조절합니다.",
         };
 
         /// <summary>방 생성 화면 왼쪽 열: 승리 점수와 상대. 값은 누르는 즉시 다음 방 생성에 쓰인다.</summary>
@@ -235,7 +235,7 @@ namespace Pong.Game
         {
             Text title = UiKit.Text(parent, "PolicyLabel", "Input Buffer", 0, 0, 100, 22, 16, UiKit.Muted);
             title.rectTransform.sizeDelta = new Vector2(title.preferredWidth, 22);
-            UiKit.Tooltip(title, "서버가 쌓인 입력을 쓰는 방식입니다. 방장이 정합니다.");
+            UiKit.Tooltip(title, "방장이 서버의 입력 처리 방식을 정합니다.");
             _draftPolicy = input_policy;
             _policyChoice = UiKit.RadioList(parent, "Policy", 0, 40, 576, 48, 60, PongPolicies.Labels, index => _draftPolicy = index);
             _policyChoice.Select(_draftPolicy);
@@ -513,7 +513,7 @@ namespace Pong.Game
         {
             if (!_metrics.Started)
             {
-                ShowCsvStatus("경기 시작 후 저장할 수 있습니다", true);
+                ShowCsvStatus("경기 시작 후 저장 가능", true);
                 return;
             }
             try
@@ -528,7 +528,7 @@ namespace Pong.Game
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
             {
-                ShowCsvStatus("저장하지 못했습니다", true);
+                ShowCsvStatus("저장 실패", true);
                 _session.Log.Write("CSV export failed: " + ex.Message);
             }
         }

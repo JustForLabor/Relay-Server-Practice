@@ -176,7 +176,7 @@ namespace Relay.Lobby
             }
             if (string.IsNullOrWhiteSpace(host) || port < 1 || port > 65535)
             {
-                ShowError("서버 주소와 포트(1-65535)를 확인하세요");
+                ShowError("서버 주소와 포트를 확인하세요. 포트는 1-65535 사이의 정수여야 합니다");
                 return false;
             }
             Host = host.Trim();
@@ -235,7 +235,7 @@ namespace Relay.Lobby
             if (state == LobbyState.Offline || state == LobbyState.Connecting)
                 return "서버에 연결되어 있지 않습니다";
             if (bind != UdpState.Bound && bind != UdpState.Failed)
-                return "UDP 확인 중입니다. 잠시 뒤 다시 시도하세요";
+                return "UDP 연결을 확인하는 중입니다. 잠시 뒤 다시 시도하세요";
             if (transport == RoomTransport.Udp && bind != UdpState.Bound)
                 return "UDP 연결이 없어 UDP 방을 쓸 수 없습니다";
             return null;
@@ -278,7 +278,7 @@ namespace Relay.Lobby
             string bad = _game.ValidateSettings();
             if (bad != null)
             {
-                ShowError("규칙 값이 허용 범위를 벗어났습니다: " + bad);
+                ShowError("경기 규칙 값이 허용 범위를 벗어났습니다: " + bad);
                 return;
             }
             byte vis = isPrivate ? Protocol.VisibilityPrivate : Protocol.VisibilityPublic;
@@ -301,7 +301,7 @@ namespace Relay.Lobby
             // 알파벳 밖 글자도 서버는 틀린 코드로 센다(5번이면 끊김). 오타로 횟수를 쓰지 않게 여기서 거른다.
             if (!Protocol.IsValidRoomCode(code))
             {
-                ShowError("입장 코드는 0, 1, O, I를 뺀 대문자와 숫자 6글자입니다");
+                ShowError("입장 코드는 대문자와 숫자로 된 6글자입니다. 0, 1, O, I는 쓰지 않습니다");
                 return;
             }
             if (!CheckRoomAction(null, "JOIN_BY_CODE", "비공개 코드 " + code, () => JoinByCode(code)))
@@ -426,7 +426,7 @@ namespace Relay.Lobby
             catch (ProtocolException ex)
             {
                 // 서버 바이트가 명세와 다르면 서버처럼 연결을 닫는다(5.4절의 "바로 끊는다"와 같은 태도).
-                ShowError("서버가 보낸 메시지의 형식이 잘못되었습니다: " + ex.Message);
+                ShowError("서버가 보낸 메시지에 오류가 있습니다: " + ex.Message);
                 _link.Close();
             }
         }
@@ -443,7 +443,7 @@ namespace Relay.Lobby
                     RememberServer();
                     Game = w.Games.Find(g => g.GameId == _game.GameId);
                     if (Game == null)
-                        ShowError($"서버에 이 게임(game_id {_game.GameId})이 없습니다");
+                        ShowError($"서버에 game_id가 {_game.GameId}인 게임이 없습니다");
                     else
                         Log.Write($"game {Game.Name}: {Game.MinPlayers}-{Game.MaxPlayers} players, tick_hz={Game.TickHz}");
                     RequestRoomList();
@@ -559,15 +559,15 @@ namespace Relay.Lobby
             string text;
             switch (e.Kind)
             {
-                case ErrorCode.BadState: text = "지금 할 수 없는 요청입니다"; break;
-                case ErrorCode.UnknownGame: text = "서버에 없는 게임입니다"; break;
-                case ErrorCode.RoomNotFound: text = "방이 없습니다. 이미 사라졌거나 비공개 방입니다"; break;
+                case ErrorCode.BadState: text = "서버가 지금 이 요청을 처리할 수 없습니다"; break;
+                case ErrorCode.UnknownGame: text = "서버에 이 게임이 없습니다"; break;
+                case ErrorCode.RoomNotFound: text = "서버가 방을 찾지 못했습니다. 방이 사라졌거나 비공개 방입니다"; break;
                 case ErrorCode.RoomFull: text = "방이 꽉 찼습니다"; break;
                 case ErrorCode.BadCode: text = "입장 코드가 틀렸습니다"; break;
-                case ErrorCode.TooManyCodeTries: text = "코드를 5번 틀려서 서버가 연결을 끊습니다"; break;
+                case ErrorCode.TooManyCodeTries: text = "입장 코드를 5번 틀려서 서버가 연결을 끊습니다"; break;
                 case ErrorCode.BadGameInput: text = "서버가 게임 입력을 거부했습니다"; break;
-                case ErrorCode.ServerFull: text = "서버 접속 인원이 가득 찼습니다"; break;
-                case ErrorCode.BadSettings: text = "서버가 규칙 값을 거부했습니다"; break;
+                case ErrorCode.ServerFull: text = "서버 정원이 가득 찼습니다"; break;
+                case ErrorCode.BadSettings: text = "서버가 경기 규칙 값을 거부했습니다"; break;
                 case ErrorCode.UdpRequired: text = "UDP 연결이 없어 UDP 방에 들어갈 수 없습니다"; break;
                 default: text = "오류"; break;
             }

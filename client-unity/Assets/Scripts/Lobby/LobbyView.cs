@@ -143,7 +143,7 @@ namespace Relay.Lobby
         {
             string closure = "연결 끊김: " + reason;
             bool preserveServerError = _error.text.Length > 0 && Time.unscaledTime <= _errorUntil && !_error.text.Contains("연결 끊김: ");
-            ShowError(preserveServerError ? _error.text + " · " + closure : closure);
+            ShowError(preserveServerError ? _error.text + ". " + closure : closure);
         }
 
         public void ShowRooms(RoomList list) => _list.ShowRooms(list);

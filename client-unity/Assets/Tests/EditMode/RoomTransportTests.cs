@@ -18,7 +18,7 @@ namespace Relay.Tests
                     LobbyController.RoomActionBlock(offline, UdpState.Off, RoomTransport.Tcp));
             // WELCOME 뒤 묶기 결과 전(Binding)에는 TCP 방 · 코드 입장도 막는다.
             foreach (RoomTransport? t in new RoomTransport?[] { RoomTransport.Tcp, RoomTransport.Udp, null })
-                Assert.AreEqual("UDP 확인 중입니다. 잠시 뒤 다시 시도하세요",
+                Assert.AreEqual("UDP 연결을 확인하는 중입니다. 잠시 뒤 다시 시도하세요",
                     LobbyController.RoomActionBlock(LobbyState.Lobby, UdpState.Binding, t), $"transport {t}");
         }
 
