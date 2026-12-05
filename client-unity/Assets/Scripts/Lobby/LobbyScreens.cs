@@ -42,7 +42,7 @@ namespace Relay.Lobby
                 _progress = UiKit.Text(root, "Progress", "", 280, 256, 300, 22, 16, UiKit.Muted);
                 _host = UiKit.Field(root, "Server", 280, 300, 480, 253);
                 _host.text = lobby.Host;
-                UiKit.Tooltip(_host, "기본값은 배포 서버이며, 내 PC에서 서버를 띄웠다면 127.0.0.1을 넣으면 됩니다.");
+                UiKit.Tooltip(_host, "기본값은 배포 서버입니다. 내 PC에서 띄운 서버는 127.0.0.1입니다.");
                 _port = UiKit.Field(root, "Port", 784, 300, 216, 5);
                 _port.contentType = InputField.ContentType.IntegerNumber;
                 _port.text = lobby.Port.ToString(CultureInfo.InvariantCulture);
@@ -64,7 +64,7 @@ namespace Relay.Lobby
                 }
                 if (!int.TryParse(_port.text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int port))
                 {
-                    lobby.ShowError("포트는 1-65535 사이의 정수여야 합니다");
+                    lobby.ShowError("포트는 1-65535 사이 숫자로 넣어 주세요");
                     return;
                 }
                 if (lobby.ConfigureConnection(_host.text, port, lobby.Simulation)) lobby.Connect();
@@ -84,8 +84,8 @@ namespace Relay.Lobby
                 UiKit.SetKind(_connect, offline ? ButtonKind.Primary : ButtonKind.Secondary);
                 _progress.text = offline ? "" : "접속 중";
                 NetworkSimulationSettings s = lobby.Simulation;
-                _envTip.Description = "접속하기 전에 내 연결에 지연, jitter, UDP 손실을 걸 수 있습니다. " +
-                    $"지금 설정은 {s.DelayMs} ms, ±{s.JitterMs} ms, {s.LossPercent}%, Seed {s.Seed}입니다.";
+                _envTip.Description = "접속 전에 내 연결의 지연, jitter, UDP 손실을 정합니다. " +
+                    $"지금은 {s.DelayMs} ms, ±{s.JitterMs} ms, {s.LossPercent}%, Seed {s.Seed}입니다.";
             }
         }
 
@@ -102,12 +102,12 @@ namespace Relay.Lobby
                 Title(root, "내 환경", 240, 168);
                 UiKit.Text(root, "Subtitle", "접속하기 전에만 바꿀 수 있습니다", 240, 222, 300, 22, 16, UiKit.Muted);
                 _delay = Row(root, "Delay", 285, 500, v => v + " ms",
-                    "보내고 받는 메시지마다 이만큼 지연이 더해집니다. 0-500 ms");
+                    "메시지를 보내고 받을 때마다 더하는 지연입니다. 0-500 ms");
                 _jitter = Row(root, "Jitter", 383, 200, v => "±" + v + " ms",
-                    "지연이 이 폭 안에서 무작위로 달라집니다. 0-200 ms");
+                    "지연이 매번 이 범위 안에서 달라집니다. 0-200 ms");
                 _loss = Row(root, "UDP Packet Loss", 481, 30, v => v + "%",
-                    "UDP로 보내는 게임 메시지가 이 비율로 사라집니다. 0-30%");
-                Caption(root, "Seed", 240, 584, "같은 Seed를 쓰면 지연과 손실이 같은 순서로 다시 나타납니다.");
+                    "클라이언트가 UDP 게임 메시지를 이 비율로 버립니다. 0-30%");
+                Caption(root, "Seed", 240, 584, "Seed가 같으면 지연과 손실이 같은 순서로 생깁니다.");
                 _seed = UiKit.Input(root, "Input_Seed", 240, 614, 180, 52, 11);
                 _seed.contentType = InputField.ContentType.IntegerNumber;
                 UiKit.Button(root, "Reset", "초기화", 784, 628, 120, 48, ButtonKind.Text, () => Load(default, 1));
@@ -170,8 +170,8 @@ namespace Relay.Lobby
                 _view = view;
                 LobbyController lobby = view._lobby;
                 Caption(root, "방", 64, 221);
-                Caption(root, "Transport", 440, 221, "방마다 정해진 전송 방식이며, UDP 방에는 UDP가 연결된 플레이어만 들어갈 수 있습니다.");
-                Caption(root, "Input Buffer", 616, 221, "입력 처리 방식은 방에 들어가야 보입니다.");
+                Caption(root, "Transport", 440, 221, "방의 전송 방식입니다. UDP 방은 UDP가 연결돼야 들어갈 수 있습니다.");
+                Caption(root, "Input Buffer", 616, 221, "방에 들어가면 보입니다.");
                 Caption(root, "인원", 872, 221);
 
                 // 방이 화면보다 많으면 표 안에서만 굴린다. 투명 판이 휠 · 끌기를 받는다.
@@ -196,8 +196,8 @@ namespace Relay.Lobby
                 UiKit.Button(root, "Refresh", "새로고침", 888, 652, 120, 48, ButtonKind.Text, lobby.RequestRoomList);
                 _quick = UiKit.Button(root, "QuickJoin", "빠른 입장", 1024, 652, 192, 48, ButtonKind.Primary,
                     () => lobby.QuickJoin(view.Transport));
-                UiKit.Tooltip(_quick, "빠른 입장은 같은 전송 방식의 공개 방 중 가장 오래 기다린 방에 들어가고, " +
-                    "그런 방이 없으면 새 방을 만듭니다.");
+                UiKit.Tooltip(_quick, "같은 전송 방식의 공개 방에 바로 들어갑니다. " +
+                    "빈 방이 없으면 새로 만듭니다.");
             }
 
             public void ShowRooms(RoomList list)
@@ -251,13 +251,13 @@ namespace Relay.Lobby
             {
                 _view = view;
                 LobbyController lobby = view._lobby;
-                Caption(root, "공개 범위", 64, 208, "공개 방은 방 목록에 보이고, 비공개 방은 입장 코드로만 들어올 수 있습니다.");
+                Caption(root, "공개 범위", 64, 208, "공개 방은 목록에 보입니다. 비공개 방은 입장 코드로만 들어올 수 있습니다.");
                 UiChoice visibility = UiKit.Segment(root, "Visibility", 64, 238, 440, 52, 8, new[] { "공개", "비공개" },
                     ButtonKind.Plain, 4f, index => _private = index == 1);
                 visibility.Select(0);
                 lobby.BuildRoomBasics(UiKit.Rect(root, "GameBasics", 64, 336, 440, 240));
 
-                Caption(root, "네트워크", 640, 208, "이 방의 전송 방식과 입력 처리 방식은 방에 들어온 모든 플레이어에게 똑같이 적용됩니다.");
+                Caption(root, "네트워크", 640, 208, "이 방의 전송 방식과 입력 처리 방식입니다. 들어온 사람 모두에게 같게 적용됩니다.");
                 _summary = UiKit.Text(root, "NetworkSummary", "", 640, 238, 400, 28, 20, UiKit.Ink);
                 UiKit.Button(root, "NetworkButton", "네트워크 설정", 640, 274, 160, 48, ButtonKind.Secondary,
                     () => view.Show(LobbyScreen.Network));
@@ -284,12 +284,12 @@ namespace Relay.Lobby
                 _view = view;
                 LobbyController lobby = view._lobby;
                 UiKit.Text(root, "Title", "네트워크 설정", 64, 112, 400, 45, 32, UiKit.Ink, TextAnchor.MiddleLeft, UiKit.BoldFont);
-                UiKit.Text(root, "Subtitle", "방에 들어온 모든 플레이어에게 똑같이 적용됩니다", 64, 161, 500, 22, 16, UiKit.Muted);
-                Caption(root, "Transport", 64, 224, "이 설정은 경기 중 입력과 게임 상태를 주고받는 방식을 정합니다.");
+                UiKit.Text(root, "Subtitle", "방 전체에 같게 적용됩니다", 64, 161, 500, 22, 16, UiKit.Muted);
+                Caption(root, "Transport", 64, 224, "경기 중 입력과 게임 상태를 무엇으로 보낼지 정합니다.");
                 _transport = UiKit.Segment(root, "TransportChoice", 64, 256, 440, 48, 12, new[] { "TCP", "UDP" },
                     ButtonKind.Secondary, 6f, index => _draft = index == 1 ? RoomTransport.Udp : RoomTransport.Tcp);
                 UiKit.Tooltip(_transport[0], "TCP 방에는 누구나 들어올 수 있습니다.");
-                UiKit.Tooltip(_transport[1], "UDP 방에는 UDP가 연결된 플레이어만 들어올 수 있습니다.");
+                UiKit.Tooltip(_transport[1], "UDP 방에는 UDP가 연결된 플레이어만 들어옵니다.");
                 lobby.BuildRoomNetwork(UiKit.Rect(root, "GameNetwork", 640, 224, 576, 340));
                 UiKit.Button(root, "Back", "이전", 64, 688, 192, 48, ButtonKind.Secondary, () => view.Show(LobbyScreen.Create));
                 UiKit.Button(root, "Confirm", "확인", 1024, 688, 192, 48, ButtonKind.Primary, () =>

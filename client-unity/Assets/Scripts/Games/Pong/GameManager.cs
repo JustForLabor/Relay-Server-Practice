@@ -199,11 +199,11 @@ namespace Pong.Game
 
         private static readonly string[] PolicyMeanings =
         {
-            "서버가 tick마다 입력을 1개씩 처리하고, 큐가 비면 직전 방향을 그대로 씁니다.",
-            "입력이 2개 이상 쌓이면 서버가 한 tick에 2개까지 처리합니다.",
-            "서버가 큐에 입력 1개만 남기고 오래된 입력은 버립니다.",
-            "서버가 처리하지 못한 tick만큼 이동 기회를 모았다가 한 번에 처리하고, 큐가 비면 패들을 멈춥니다.",
-            "서버는 FIFO + Hold와 똑같이 처리하고, 클라이언트가 서버가 알려 준 큐 길이에 맞춰 입력을 보내는 간격을 조절합니다.",
+            "서버는 한 tick에 입력을 하나만 씁니다. 큐가 비면 직전 방향을 이어 갑니다.",
+            "입력이 밀리면 서버가 한 tick에 두 개씩 씁니다.",
+            "서버가 오래된 입력을 버리고 최근 입력 하나만 남깁니다.",
+            "못 쓴 tick만큼 이동이 쌓였다가 한 번에 반영됩니다. 큐가 비면 패들이 멈춥니다.",
+            "서버 처리는 FIFO + Hold와 같습니다. 대신 클라이언트가 큐 길이를 보고 보내는 속도를 맞춥니다.",
         };
 
         /// <summary>방 생성 화면 왼쪽 열: 승리 점수와 상대. 값은 누르는 즉시 다음 방 생성에 쓰인다.</summary>
@@ -211,7 +211,7 @@ namespace Pong.Game
         {
             Text winTitle = UiKit.Text(parent, "WinScoreLabel", "승리 점수", 0, 0, 100, 22, 16, UiKit.Muted);
             winTitle.rectTransform.sizeDelta = new Vector2(winTitle.preferredWidth, 22);
-            UiKit.Tooltip(winTitle, "먼저 이 점수에 도달한 플레이어가 승리합니다.");
+            UiKit.Tooltip(winTitle, "먼저 이 점수를 낸 쪽이 이깁니다.");
             Text win = null;
             win = UiKit.Stepper(parent, "WinScore", 0, 30, 440, 52, step =>
             {
@@ -222,12 +222,12 @@ namespace Pong.Game
 
             Text opponentTitle = UiKit.Text(parent, "OpponentLabel", "상대", 0, 128, 100, 22, 16, UiKit.Muted);
             opponentTitle.rectTransform.sizeDelta = new Vector2(opponentTitle.preferredWidth, 22);
-            UiKit.Tooltip(opponentTitle, "봇을 고르면 봇이 방에 들어와 상대가 됩니다.");
+            UiKit.Tooltip(opponentTitle, "봇을 고르면 봇이 상대로 들어옵니다.");
             UiChoice opponent = UiKit.Segment(parent, "Opponent", 0, 158, 440, 52, 8, new[] { "사람", "봇" },
                 ButtonKind.Plain, 4f, index => _vsBot = index == 1);
             opponent.Select(_vsBot ? 1 : 0);
-            UiKit.Tooltip(opponent[0], "다른 플레이어가 들어올 때까지 방에서 기다립니다.");
-            UiKit.Tooltip(opponent[1], "방을 만들면 봇이 바로 들어오고 경기가 시작됩니다.");
+            UiKit.Tooltip(opponent[0], "다른 플레이어가 들어오길 기다립니다.");
+            UiKit.Tooltip(opponent[1], "봇이 바로 들어와 경기가 시작됩니다.");
         }
 
         /// <summary>네트워크 설정 화면 오른쪽 열: Input Buffer 정책 다섯 개. 고른 값은 확인을 눌러야 쓰인다.</summary>
@@ -235,7 +235,7 @@ namespace Pong.Game
         {
             Text title = UiKit.Text(parent, "PolicyLabel", "Input Buffer", 0, 0, 100, 22, 16, UiKit.Muted);
             title.rectTransform.sizeDelta = new Vector2(title.preferredWidth, 22);
-            UiKit.Tooltip(title, "서버가 쌓인 입력을 처리하는 방식이며, 방을 만든 사람이 정합니다.");
+            UiKit.Tooltip(title, "서버가 쌓인 입력을 쓰는 방식입니다. 방장이 정합니다.");
             _draftPolicy = input_policy;
             _policyChoice = UiKit.RadioList(parent, "Policy", 0, 40, 576, 48, 60, PongPolicies.Labels, index => _draftPolicy = index);
             _policyChoice.Select(_draftPolicy);
@@ -513,7 +513,7 @@ namespace Pong.Game
         {
             if (!_metrics.Started)
             {
-                ShowCsvStatus("경기를 시작한 뒤에 저장됩니다", true);
+                ShowCsvStatus("경기 시작 후 저장할 수 있습니다", true);
                 return;
             }
             try
@@ -523,12 +523,12 @@ namespace Pong.Game
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 using (var writer = new StreamWriter(full, false, new System.Text.UTF8Encoding(true)))
                     _metrics.WriteCsv(writer, _session.Simulation);
-                ShowCsvStatus("CSV 파일을 저장했습니다\n" + Path.GetFileName(full), false);
+                ShowCsvStatus("저장했습니다\n" + Path.GetFileName(full), false);
                 _session.Log.Write($"CSV exported path={full} rows={_metrics.RecordCount}");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
             {
-                ShowCsvStatus("CSV 파일을 저장하지 못했습니다", true);
+                ShowCsvStatus("저장하지 못했습니다", true);
                 _session.Log.Write("CSV export failed: " + ex.Message);
             }
         }

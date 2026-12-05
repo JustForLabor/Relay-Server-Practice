@@ -204,7 +204,7 @@ namespace Relay.Lobby
             if (_lobby.RttMs != _statusRtt)
             {
                 _statusRtt = _lobby.RttMs;
-                _statusTip.Description = "접속하면 클라이언트가 같은 포트로 UDP 연결을 시도하고, 2초 안에 연결되지 않으면 TCP 방만 쓸 수 있습니다." +
+                _statusTip.Description = "접속하면 같은 포트로 UDP 연결을 시도합니다. 2초 안에 안 되면 TCP 방만 쓸 수 있습니다." +
                     (_statusRtt >= 0 ? $" 지금 RTT는 {_statusRtt} ms입니다." : "");
             }
         }
