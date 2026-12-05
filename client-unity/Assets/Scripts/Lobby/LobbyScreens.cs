@@ -42,6 +42,7 @@ namespace Relay.Lobby
                 _progress = UiKit.Text(root, "Progress", "", 280, 256, 300, 22, 16, UiKit.Muted);
                 _host = UiKit.Field(root, "Server", 280, 300, 480, 253);
                 _host.text = lobby.Host;
+                UiKit.Tooltip(_host, "기본값은 배포 서버(Oracle Cloud)입니다. 내 PC에서 서버를 띄웠다면 127.0.0.1을 넣으세요.");
                 _port = UiKit.Field(root, "Port", 784, 300, 216, 5);
                 _port.contentType = InputField.ContentType.IntegerNumber;
                 _port.text = lobby.Port.ToString(CultureInfo.InvariantCulture);

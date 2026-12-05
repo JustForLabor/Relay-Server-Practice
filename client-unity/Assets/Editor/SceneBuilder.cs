@@ -126,8 +126,8 @@ namespace Relay.EditorTools
             var lobbySo = new SerializedObject(lobby);
             if (lobbySo.FindProperty("uiRoot").objectReferenceValue == null)
                 problems.Add("LobbyController.uiRoot not assigned");
-            if (lobbySo.FindProperty("serverHost").stringValue != "127.0.0.1" || lobbySo.FindProperty("serverPort").intValue != 7777)
-                problems.Add("LobbyController server address is not 127.0.0.1:7777");
+            if (lobbySo.FindProperty("serverHost").stringValue != LobbyController.DeployHost || lobbySo.FindProperty("serverPort").intValue != 7777)
+                problems.Add($"LobbyController server address is not {LobbyController.DeployHost}:7777");
             if (UnityEngine.Object.FindFirstObjectByType<EventSystem>() == null)
                 problems.Add("EventSystem missing");
             if (UnityEngine.Object.FindFirstObjectByType<Light2D>() == null)

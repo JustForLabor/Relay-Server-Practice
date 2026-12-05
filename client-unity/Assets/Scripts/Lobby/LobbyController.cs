@@ -24,10 +24,12 @@ namespace Relay.Lobby
     public sealed class LobbyController : MonoBehaviour, IRoomSession
     {
         private const float PingInterval = 1f;
+        /// <summary>배포 서버(Oracle Cloud 춘천). 처음 실행한 사람이 주소를 몰라도 바로 접속하도록 기본값으로 둔다.</summary>
+        public const string DeployHost = "152.67.218.76";
 
         [Header("서버")]
         [Tooltip("릴레이 서버 주소. 명령줄 -relayHost가 있으면 그 값을 쓴다.")]
-        public string serverHost = "127.0.0.1";
+        public string serverHost = DeployHost;
         [Tooltip("릴레이 서버 TCP 포트. UDP도 같은 번호를 쓴다. 명령줄 -relayPort가 있으면 그 값을 쓴다.")]
         [Range(1, 65535)] public int serverPort = 7777;
 
