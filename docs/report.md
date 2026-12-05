@@ -412,7 +412,7 @@ Unity 클라이언트에도 응답 시간이 뜬다. 이 숫자가 맞는지 보
 
 ## 8. 참고 자료
 
-- 외부 파일과 라이브러리, 방식이 착안한 공개 자료, 측정 방법에서 본 자료, AI 사용 고지: [REFERENCES.md](REFERENCES.md)
+- 외부 파일과 라이브러리, 방식이 착안한 공개 자료, 측정 방법에서 본 자료: [REFERENCES.md](REFERENCES.md)
 - 시스템 구조: [overview.md](overview.md)
 - 메시지 규칙: [protocol.md](protocol.md)
 - 설계 결정 기록: [adr/](adr/)
