@@ -40,8 +40,8 @@ namespace Pong.Game
             UiKit.Box(_card, "Panel", 736, 152, 480, 432, UiKit.Panel);
 
             Text title = UiKit.Text(_card, "Title", "Response Time", Left, 176, 156, 31, 22, UiKit.Ink, TextAnchor.MiddleLeft, UiKit.BoldFont);
-            UiKit.Tooltip(title, "최근 확인된 입력 하나의 응답 시간입니다. Response는 Server와 Network를 더한 값이고, " +
-                "Visible은 여기에 Client와 보간을 더한 값으로 화면에 보이기까지 걸린 시간입니다.");
+            UiKit.Tooltip(title, "Response는 입력 하나가 서버를 거쳐 돌아오기까지 걸린 시간이고, " +
+                "Visible은 그 입력이 화면에 보이기까지 걸린 시간입니다.");
             _total = UiKit.Text(_card, "Total", "—", Right - 150, 176, 150, 31, 22, UiKit.Ink, TextAnchor.MiddleRight, UiKit.BoldFont);
             _responseLabel = UiKit.Text(_card, "ResponseLabel", "", Left, 213, 105, 22, 16, UiKit.Mine);
             _visibleLabel = UiKit.Text(_card, "VisibleLabel", "", Right - 200, 213, 200, 22, 16, UiKit.Muted, TextAnchor.MiddleRight);
@@ -63,22 +63,22 @@ namespace Pong.Game
             _serverValue = Legend(0, "Server", ServerColor, out Text serverLabel);
             _serverTip = UiKit.Tooltip(serverLabel, "");
             _networkValue = Legend(1, "Network", NetworkColor, out Text networkLabel);
-            UiKit.Tooltip(networkLabel, "Response에서 Server를 뺀 값입니다. 서버 밖에서 걸린 시간이라 RTT와 비슷해야 합니다.");
+            UiKit.Tooltip(networkLabel, "Network는 입력이 서버 밖에서 보낸 시간이며 RTT와 비슷해야 합니다.");
             _clientValue = Legend(2, "Client", ClientColor, out Text clientLabel);
-            UiKit.Tooltip(clientLabel, "STATE가 도착한 뒤 다음 화면 프레임에서 처리되기까지 걸린 시간입니다. Response에는 포함되지 않습니다.");
+            UiKit.Tooltip(clientLabel, "Client는 게임 상태가 도착한 뒤 화면이 그것을 처리하기까지 기다린 시간입니다.");
             _interpolationValue = Legend(3, "보간", Color.clear, out Text interpolationLabel);
-            UiKit.Tooltip(interpolationLabel, "받은 상태를 이만큼 늦춰서 그립니다(내 화면만). 줄이면 반응이 빨라지지만 STATE가 늦으면 움직임이 끊깁니다.");
+            UiKit.Tooltip(interpolationLabel, "클라이언트가 움직임을 부드럽게 그리려고 화면을 이만큼 늦춥니다. 줄이면 반응이 빨라지지만 화면이 끊길 수 있습니다.");
             Button less = UiKit.Button(_card, "InterpolationLess", "−", 1140, 267, 24, 24, ButtonKind.Secondary, () => stepInterpolation(-1), 4f, 16);
             Button more = UiKit.Button(_card, "InterpolationMore", "+", 1168, 267, 24, 24, ButtonKind.Secondary, () => stepInterpolation(1), 4f, 16);
-            UiKit.Tooltip(less, "보간을 tick 하나(1/30초) 줄입니다");
-            UiKit.Tooltip(more, "보간을 tick 하나(1/30초) 늘립니다. 최대 300 ms");
+            UiKit.Tooltip(less, "보간 시간을 1/30초 줄입니다.");
+            UiKit.Tooltip(more, "보간 시간을 1/30초 늘립니다. 최대는 300 ms입니다.");
 
             UiKit.Box(_card, "Divider1", Left, 322, BarWidth, 1, UiKit.Divider);
             UiKit.Text(_card, "TickTitle", "서버 tick", Left, 328, 100, 20, 14, UiKit.Muted);
             _tickLate = UiKit.Meter(_card, "Tick 지연", "—", Left, 354, 190);
-            UiKit.Tooltip(_tickLate, "가장 최근 STATE를 만든 tick이 예정보다 늦게 시작한 시간");
+            UiKit.Tooltip(_tickLate, "서버가 가장 최근 tick을 예정보다 늦게 시작한 시간입니다.");
             _queueWindow = UiKit.Meter(_card, "Queue window", "—", 982, 354, 210);
-            UiKit.Tooltip(_queueWindow, "직전 피드백 이후 tick마다 측정한 큐 길이의 평균과 최대, 그리고 그 tick 수입니다.");
+            UiKit.Tooltip(_queueWindow, "서버가 최근 피드백 구간 동안 측정한 내 입력 큐 길이의 평균과 최대입니다.");
             _queueTicks = UiKit.Text(_card, "QueueTicks", "", 982, 409, 190, 22, 16, UiKit.Muted);
 
             UiKit.Box(_card, "Divider2", Left, 437, BarWidth, 1, UiKit.Divider);
@@ -86,11 +86,11 @@ namespace Pong.Game
             _drops = UiKit.Text(_card, "Drops", "", Left, 466, BarWidth, 22, 16, UiKit.Muted);
             _samples = UiKit.Text(_card, "Samples", "", Left, 488, BarWidth, 22, 16, UiKit.Muted);
             _countsTip = UiKit.Tooltip(_counts, "");
-            UiKit.Tooltip(_drops, "Late: 늦게 와서 버린 입력, Overflow: 큐가 가득 차서 버린 입력. 경기 시작부터 서버가 센 값입니다.");
+            UiKit.Tooltip(_drops, "Late는 늦게 도착해서, Overflow는 큐가 가득 차서 서버가 버린 입력 수입니다.");
             _samplesTip = UiKit.Tooltip(_samples, "");
 
             _export = UiKit.Button(_card, "CsvButton", "CSV 저장", Left, 516, 160, 44, ButtonKind.Primary, export);
-            UiKit.Tooltip(_export, "이번 경기의 측정 기록을 CSV로 저장합니다. " + csvPath);
+            UiKit.Tooltip(_export, "이 버튼은 이번 경기의 측정 기록을 CSV 파일로 저장합니다. " + csvPath);
             _status = UiKit.Text(_card, "CsvStatus", "", 936, 516, 256, 44, 16, UiKit.Accent);
             ShowBreakdown(false, default);
             _card.gameObject.SetActive(false);
@@ -150,12 +150,9 @@ namespace Pong.Game
             _counts.text = $"Applied {Count(fed, f.AppliedTotal)} · Repeated {Count(fed, f.RepeatedTotal)} · Extra {Count(fed, f.ExtraTotal)} ·";
             _drops.text = $"Late / Overflow {Count(fed, f.LateDroppedTotal)} / {Count(fed, f.OverflowDroppedTotal)}";
             _samples.text = $"Samples {Count(true, (uint)metrics.CumSamples)} · Skipped {Count(true, metrics.SkippedSequences)} · Seed {seed}";
-            _countsTip.Description = "Applied: 처리한 입력, Repeated: 큐가 비어 직전 방향을 반복한 tick, Extra: 한 tick에 추가로 처리한 입력. 경기 시작부터 서버가 센 값입니다. " +
-                $"Stopped {Count(fed, f.StoppedTotal)}: Burst Budget에서 큐가 비어 패들이 멈춘 tick.";
-            double coverage = metrics.ResponseCoverage;
-            _samplesTip.Description = "Samples: 응답 시간 표본 수(건너뛴 번호 포함), Skipped: STATE가 직접 확인하지 않고 건너뛴 번호, Seed: 내 환경 난수 시드. " +
-                $"분해 표본 {metrics.AckSamples}, 표본 비율 {(double.IsNaN(coverage) ? "—" : (coverage * 100).ToString("F0", CultureInfo.InvariantCulture) + "%")}, " +
-                $"ack seq {metrics.LastAcknowledged}, 시각 없는 ack {metrics.UnknownAcknowledgements}";
+            _countsTip.Description = "Applied는 서버가 처리한 입력, Repeated는 큐가 비어 직전 방향을 다시 쓴 tick, Extra는 한 tick에 추가로 처리한 입력 수입니다. " +
+                $"Burst Budget에서 패들이 멈춘 tick은 {Count(fed, f.StoppedTotal)}번입니다.";
+            _samplesTip.Description = "Samples는 응답 시간을 측정한 입력 수, Skipped는 서버 응답에서 확인 번호가 건너뛴 입력 수, Seed는 내 환경의 난수 시드입니다.";
         }
 
         /// <summary>막대 · 범례 · 위 글자를 분해 하나로 채운다. 없으면 빈 점선 막대와 "—".</summary>
@@ -172,9 +169,9 @@ namespace Pong.Game
             _serverValue.text = has ? Ms(b.ServerMs) + " ms" : "—";
             _networkValue.text = has ? Ms(b.NetworkMs) + " ms" : "—";
             _clientValue.text = has ? Ms(b.ClientMs) + " ms" : "—";
-            _serverTip.Description = "입력이 서버에 도착해 처리되기까지 기다린 시간입니다. " +
-                (has ? $"Align {Ms(b.AlignMs)} ms + Queue {Ms(b.QueueMs)} ms. " : "") +
-                "Align: 다음 tick 시작까지 기다린 시간, Queue: 큐에 밀려 기다린 시간.";
+            _serverTip.Description = "Server는 서버가 입력을 받은 뒤 처리하기까지 기다린 시간입니다. " +
+                (has ? $"이번 값은 Align {Ms(b.AlignMs)} ms와 Queue {Ms(b.QueueMs)} ms입니다. " : "") +
+                "Align은 다음 tick을 기다린 시간이고, Queue는 앞선 입력에 밀려 기다린 시간입니다.";
             if (!drawn)
             {
                 UiKit.Place(_interpolation, 0, 0, BarWidth, 16);

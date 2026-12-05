@@ -23,40 +23,40 @@ namespace Pong.Game
     {
         // protocol.md 6.1절 표와 같은 이름 · 기본값 · 범위. 범위가 다른 값에 달린 것(paddle_h ≤ field_h/2 등)은
         // [Range]로 나타낼 수 없어 넓게 두고 OnValidate에서 서버와 같은 순서로 좁힌다.
-        [Header("Pong 규칙 값 (protocol.md 6.1절) — 방을 만들 때 서버로 보낸다")]
-        [Tooltip("경기장 가로. 경기장 단위(1 = 기본 경기장의 1픽셀). 200–4000")]
+        [Header("Pong 규칙 값 (protocol.md 6.1절). 방을 만들 때 서버로 보낸다")]
+        [Tooltip("경기장 가로 길이다. 1은 기본 경기장의 1픽셀이다. 200-4000")]
         [Range(200, 4000)] public int field_w = 800;
-        [Tooltip("경기장 세로. 150–4000")]
+        [Tooltip("경기장 세로 길이다. 150-4000")]
         [Range(150, 4000)] public int field_h = 600;
-        [Tooltip("패들 폭. 2–100")]
+        [Tooltip("패들 폭이다. 2-100")]
         [Range(2, 100)] public int paddle_w = 10;
-        [Tooltip("패들 높이. 10–field_h의 절반")]
+        [Tooltip("패들 높이다. 10부터 field_h의 절반까지")]
         [Range(10, 2000)] public int paddle_h = 100;
-        [Tooltip("경기장 옆 벽에서 패들 중심까지 거리. paddle_w–field_w의 1/4")]
+        [Tooltip("옆 벽에서 패들 중심까지의 거리다. paddle_w부터 field_w의 1/4까지")]
         [Range(2, 1000)] public int paddle_inset = 20;
-        [Tooltip("진행 한 번(1/30초)에 패들이 움직이는 거리. 기본 12 = 초당 360. 1–100")]
+        [Tooltip("패들이 tick 하나(1/30초)에 움직이는 거리다. 기본 12는 초당 360이다. 1-100")]
         [Range(1, 100)] public int paddle_speed = 12;
-        [Tooltip("공 한 변. 2–100")]
+        [Tooltip("공 한 변의 길이다. 2-100")]
         [Range(2, 100)] public int ball_size = 10;
-        [Tooltip("서브 가로 속도(진행 한 번에). 1–max_vx")]
+        [Tooltip("서브할 때 공의 tick당 가로 속도다. 1부터 max_vx까지")]
         [Range(1, 200)] public int serve_vx = 6;
-        [Tooltip("서브 세로 속도. 0–max_vy")]
+        [Tooltip("서브할 때 공의 tick당 세로 속도다. 0부터 max_vy까지")]
         [Range(0, 100)] public int serve_vy = 3;
-        [Tooltip("가로 속도 상한. 패들을 뚫고 지나가지 않게 1–ball_size + paddle_w")]
+        [Tooltip("공의 가로 속도 상한이다. 공이 패들을 통과하지 않도록 ball_size + paddle_w를 넘지 않는다")]
         [Range(1, 200)] public int max_vx = 14;
-        [Tooltip("세로 속도 상한. 0–100")]
+        [Tooltip("공의 세로 속도 상한이다. 0-100")]
         [Range(0, 100)] public int max_vy = 8;
-        [Tooltip("득점 뒤 서브까지 멈추는 진행 수. 기본 30 = 1초. 0–300")]
+        [Tooltip("득점 뒤 다음 서브까지 기다리는 tick 수다. 기본 30은 1초다. 0-300")]
         [Range(0, 300)] public int serve_wait_ticks = 30;
-        [Tooltip("이 점수에 먼저 닿으면 승리. 1–21. 명령줄 -winScore가 있으면 그 값을 쓴다.")]
+        [Tooltip("먼저 이 점수에 도달한 플레이어가 이긴다. 1-21. 명령줄 -winScore가 있으면 그 값을 쓴다.")]
         [Range(1, 21)] public int win_score = 5;
-        [Tooltip("실험 입력 정책: FIFO / CatchUp / Deadline / BudgetBurst / Adaptive")]
+        [Tooltip("서버가 입력 큐를 처리하는 방식이다. 0 FIFO, 1 CatchUp, 2 Deadline, 3 BudgetBurst, 4 Adaptive")]
         [Range(0, 4)] public int input_policy;
 
         [Header("화면")]
-        [Tooltip("경기 화면의 바탕을 지울 카메라. 경기 요소는 Canvas에서 그린다.")]
+        [Tooltip("이 카메라가 경기 화면 배경을 지운다. 경기 요소는 Canvas에 그린다.")]
         [SerializeField] private Camera fieldCamera;
-        [Tooltip("받은 상태를 이만큼(초) 과거로 보간해 그린다. 지터를 흡수하는 여유. Metrics 카드의 − · + 와 명령줄 -interpMs로도 바꾼다.")]
+        [Tooltip("클라이언트가 받은 상태를 이만큼(초) 늦춰 보간해 그린다. Metrics 카드의 -, + 버튼과 명령줄 -interpMs로도 바꿀 수 있다.")]
         [Range(0f, MaxInterpolationDelay)] public float interpolationDelay = 0.1f;
         private const float MaxInterpolationDelay = 0.3f;
 
@@ -199,11 +199,11 @@ namespace Pong.Game
 
         private static readonly string[] PolicyMeanings =
         {
-            "tick마다 입력을 1개씩 처리합니다. 큐가 비면 직전 방향을 유지합니다.",
-            "큐에 2개 이상 쌓이면 한 tick에 2개까지 처리합니다.",
-            "큐에 1개만 남기고 오래된 입력은 버립니다.",
-            "tick마다 이동 예산이 1씩 쌓이고(최대 4) 한 번에 몰아서 처리합니다. 큐가 비면 패들이 멈춥니다.",
-            "서버 처리는 FIFO + Hold와 같습니다. 클라이언트가 서버 피드백을 보고 송신 간격을 0.97-1.03배로 조절합니다.",
+            "서버가 tick마다 입력을 1개씩 처리하고, 큐가 비면 직전 방향을 그대로 씁니다.",
+            "입력이 2개 이상 쌓이면 서버가 한 tick에 2개까지 처리합니다.",
+            "서버가 큐에 입력 1개만 남기고 오래된 입력은 버립니다.",
+            "서버가 처리하지 못한 tick만큼 이동 기회를 모았다가 한 번에 처리하고, 큐가 비면 패들을 멈춥니다.",
+            "서버는 FIFO + Hold와 똑같이 처리하고, 클라이언트가 서버가 알려 준 큐 길이에 맞춰 입력을 보내는 간격을 조절합니다.",
         };
 
         /// <summary>방 생성 화면 왼쪽 열: 승리 점수와 상대. 값은 누르는 즉시 다음 방 생성에 쓰인다.</summary>
@@ -211,7 +211,7 @@ namespace Pong.Game
         {
             Text winTitle = UiKit.Text(parent, "WinScoreLabel", "승리 점수", 0, 0, 100, 22, 16, UiKit.Muted);
             winTitle.rectTransform.sizeDelta = new Vector2(winTitle.preferredWidth, 22);
-            UiKit.Tooltip(winTitle, "먼저 이 점수에 도달하면 승리합니다. 1-21점");
+            UiKit.Tooltip(winTitle, "먼저 이 점수에 도달한 플레이어가 승리합니다.");
             Text win = null;
             win = UiKit.Stepper(parent, "WinScore", 0, 30, 440, 52, step =>
             {
@@ -222,12 +222,12 @@ namespace Pong.Game
 
             Text opponentTitle = UiKit.Text(parent, "OpponentLabel", "상대", 0, 128, 100, 22, 16, UiKit.Muted);
             opponentTitle.rectTransform.sizeDelta = new Vector2(opponentTitle.preferredWidth, 22);
-            UiKit.Tooltip(opponentTitle, "봇을 고르면 봇이 방에 들어와 상대가 됩니다. 서버는 봇을 일반 플레이어와 똑같이 처리합니다.");
+            UiKit.Tooltip(opponentTitle, "봇을 고르면 봇이 방에 들어와 상대가 됩니다.");
             UiChoice opponent = UiKit.Segment(parent, "Opponent", 0, 158, 440, 52, 8, new[] { "사람", "봇" },
                 ButtonKind.Plain, 4f, index => _vsBot = index == 1);
             opponent.Select(_vsBot ? 1 : 0);
-            UiKit.Tooltip(opponent[0], "다른 플레이어가 들어올 때까지 기다립니다");
-            UiKit.Tooltip(opponent[1], "방을 만들면 바로 봇이 들어와 경기가 시작됩니다");
+            UiKit.Tooltip(opponent[0], "다른 플레이어가 들어올 때까지 방에서 기다립니다.");
+            UiKit.Tooltip(opponent[1], "방을 만들면 봇이 바로 들어오고 경기가 시작됩니다.");
         }
 
         /// <summary>네트워크 설정 화면 오른쪽 열: Input Buffer 정책 다섯 개. 고른 값은 확인을 눌러야 쓰인다.</summary>
@@ -235,7 +235,7 @@ namespace Pong.Game
         {
             Text title = UiKit.Text(parent, "PolicyLabel", "Input Buffer", 0, 0, 100, 22, 16, UiKit.Muted);
             title.rectTransform.sizeDelta = new Vector2(title.preferredWidth, 22);
-            UiKit.Tooltip(title, "서버가 입력 큐를 처리하는 방식입니다. 방을 만든 사람이 정하고 방 전체에 적용됩니다.");
+            UiKit.Tooltip(title, "서버가 쌓인 입력을 처리하는 방식이며, 방을 만든 사람이 정합니다.");
             _draftPolicy = input_policy;
             _policyChoice = UiKit.RadioList(parent, "Policy", 0, 40, 576, 48, 60, PongPolicies.Labels, index => _draftPolicy = index);
             _policyChoice.Select(_draftPolicy);
@@ -512,7 +512,7 @@ namespace Pong.Game
         {
             if (!_metrics.Started)
             {
-                ShowCsvStatus("경기 시작 후 저장", true);
+                ShowCsvStatus("경기를 시작한 뒤에 저장됩니다", true);
                 return;
             }
             try
@@ -522,12 +522,12 @@ namespace Pong.Game
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 using (var writer = new StreamWriter(full, false, new System.Text.UTF8Encoding(true)))
                     _metrics.WriteCsv(writer, _session.Simulation);
-                ShowCsvStatus("CSV 저장 완료", false);
+                ShowCsvStatus("CSV 파일을 저장했습니다", false);
                 _session.Log.Write($"CSV exported path={full} rows={_metrics.RecordCount}");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
             {
-                ShowCsvStatus("CSV 저장 실패", true);
+                ShowCsvStatus("CSV 파일을 저장하지 못했습니다", true);
                 _session.Log.Write("CSV export failed: " + ex.Message);
             }
         }

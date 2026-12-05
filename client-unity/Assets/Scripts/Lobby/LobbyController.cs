@@ -28,13 +28,13 @@ namespace Relay.Lobby
         public const string DeployHost = "152.67.218.76";
 
         [Header("서버")]
-        [Tooltip("릴레이 서버 주소. 명령줄 -relayHost가 있으면 그 값을 쓴다.")]
+        [Tooltip("서버 주소다. 명령줄 -relayHost가 있으면 그 값을 쓴다.")]
         public string serverHost = DeployHost;
-        [Tooltip("릴레이 서버 TCP 포트. UDP도 같은 번호를 쓴다. 명령줄 -relayPort가 있으면 그 값을 쓴다.")]
+        [Tooltip("서버 TCP 포트다. UDP도 같은 번호를 쓴다. 명령줄 -relayPort가 있으면 그 값을 쓴다.")]
         [Range(1, 65535)] public int serverPort = 7777;
 
         [Header("화면")]
-        [Tooltip("로비 · 점수판 UI를 만들 Canvas의 RectTransform")]
+        [Tooltip("로비와 점수판 UI를 만들 Canvas의 RectTransform이다")]
         [SerializeField] private RectTransform uiRoot;
 
         private IRoomGame _game;
@@ -57,7 +57,7 @@ namespace Relay.Lobby
         {
             if (State != LobbyState.Offline)
             {
-                ShowError("네트워크 조건은 연결을 해제한 뒤 바꿀 수 있습니다");
+                ShowError("연결을 해제한 뒤에 네트워크 조건을 바꿀 수 있습니다");
                 return;
             }
             Simulation = simulation;
@@ -255,7 +255,7 @@ namespace Relay.Lobby
             string bad = _game.ValidateSettings();
             if (bad != null)
             {
-                ShowError("규칙 값이 범위를 벗어남: " + bad);
+                ShowError("규칙 값이 허용 범위를 벗어났습니다: " + bad);
                 return;
             }
             byte vis = isPrivate ? Protocol.VisibilityPrivate : Protocol.VisibilityPublic;
@@ -278,7 +278,7 @@ namespace Relay.Lobby
             // 알파벳 밖 글자도 서버는 틀린 코드로 센다(5번이면 끊김). 오타로 횟수를 쓰지 않게 여기서 거른다.
             if (!Protocol.IsValidRoomCode(code))
             {
-                ShowError("코드는 6글자입니다(0, 1, O, I를 뺀 대문자와 숫자)");
+                ShowError("입장 코드는 0, 1, O, I를 뺀 대문자와 숫자 6글자입니다");
                 return;
             }
             if (!CheckRoomAction(null, "JOIN_BY_CODE", "비공개 코드 " + code, () => JoinByCode(code)))
@@ -403,7 +403,7 @@ namespace Relay.Lobby
             catch (ProtocolException ex)
             {
                 // 서버 바이트가 명세와 다르면 서버처럼 연결을 닫는다(5.4절의 "바로 끊는다"와 같은 태도).
-                ShowError("서버 메시지 형식 오류: " + ex.Message);
+                ShowError("서버가 보낸 메시지의 형식이 잘못되었습니다: " + ex.Message);
                 _link.Close();
             }
         }
@@ -419,7 +419,7 @@ namespace Relay.Lobby
                     State = LobbyState.Lobby;
                     Game = w.Games.Find(g => g.GameId == _game.GameId);
                     if (Game == null)
-                        ShowError($"서버에 game_id {_game.GameId}가 없습니다");
+                        ShowError($"서버에 이 게임(game_id {_game.GameId})이 없습니다");
                     else
                         Log.Write($"game {Game.Name}: {Game.MinPlayers}-{Game.MaxPlayers} players, tick_hz={Game.TickHz}");
                     RequestRoomList();
@@ -537,10 +537,10 @@ namespace Relay.Lobby
             {
                 case ErrorCode.BadState: text = "지금 할 수 없는 요청입니다"; break;
                 case ErrorCode.UnknownGame: text = "서버에 없는 게임입니다"; break;
-                case ErrorCode.RoomNotFound: text = "방이 없습니다(이미 사라졌거나 비공개 방)"; break;
+                case ErrorCode.RoomNotFound: text = "방이 없습니다. 이미 사라졌거나 비공개 방입니다"; break;
                 case ErrorCode.RoomFull: text = "방이 꽉 찼습니다"; break;
                 case ErrorCode.BadCode: text = "입장 코드가 틀렸습니다"; break;
-                case ErrorCode.TooManyCodeTries: text = "코드를 5번 틀려 연결이 끊깁니다"; break;
+                case ErrorCode.TooManyCodeTries: text = "코드를 5번 틀려서 서버가 연결을 끊습니다"; break;
                 case ErrorCode.BadGameInput: text = "서버가 게임 입력을 거부했습니다"; break;
                 case ErrorCode.ServerFull: text = "서버 접속 인원이 가득 찼습니다"; break;
                 case ErrorCode.BadSettings: text = "서버가 규칙 값을 거부했습니다"; break;
