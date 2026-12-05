@@ -315,6 +315,7 @@ namespace Pong.Game
             // 진행 간격은 WELCOME의 게임 정보(tick_hz)를 따른다. 없으면 명세의 30Hz.
             int hz = _session.Game != null && _session.Game.TickHz > 0 ? _session.Game.TickHz : PongIds.TickHz;
             _metrics.Reset(_nextInputDeadline, _rules.input_policy, interpolationDelay * 1000.0, hz);
+            _metrics.RoomTransport = TransportName;
             _tickInterval = 1.0 / hz;
             _states = 0;
             _staleStates = 0;
@@ -522,7 +523,7 @@ namespace Pong.Game
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 using (var writer = new StreamWriter(full, false, new System.Text.UTF8Encoding(true)))
                     _metrics.WriteCsv(writer, _session.Simulation);
-                ShowCsvStatus("CSV 파일을 저장했습니다", false);
+                ShowCsvStatus("CSV 파일을 저장했습니다\n" + Path.GetFileName(full), false);
                 _session.Log.Write($"CSV exported path={full} rows={_metrics.RecordCount}");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)

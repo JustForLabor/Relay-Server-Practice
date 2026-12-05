@@ -139,7 +139,8 @@ flowchart TB
 - 보간 옆 **-**, **+**로 내 화면의 보간 지연을 tick 하나(1/30초)씩 0-300ms 사이에서 바꾼다. 줄이면 빨리 보이지만 움직임이 끊길 수 있다.
 - 서버 tick: 가장 최근 게임 상태를 만든 서버 tick이 예정보다 늦게 시작한 시간(Tick 지연)과, 직전 집계 이후 tick마다 측정한 큐 길이의 평균과 최대(Queue window).
 - Applied, Repeated, Extra, Late, Overflow: 서버가 센 입력 처리 횟수(5장).
-- **CSV 저장**: 이번 경기의 표본을 CSV 파일로 저장한다. 실행할 때 `-csv`를 주지 않았으면 사용자 데이터 폴더에 저장 시각을 이름으로 쓴다.
+- **CSV 저장**: 이번 경기의 표본을 CSV 파일로 저장한다. 저장하면 카드에 파일 이름이 뜬다. 실행할 때 `-csv`를 주지 않았으면 `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Relay Pong` 폴더에 `network-lab-저장시각.csv`로 저장된다.
+- CSV의 `room_transport` 열은 그 방의 전송 방식이고, `arrived_via` 열은 그 값이 실제로 도착한 경로다. UDP 방에서도 서버의 큐 길이 보고는 항상 TCP로 오므로, 그 줄은 `arrived_via`가 TCP다.
 
 ### 3.9 결과
 

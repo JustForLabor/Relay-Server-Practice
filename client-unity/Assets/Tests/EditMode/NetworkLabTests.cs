@@ -215,6 +215,7 @@ namespace Relay.Tests
         {
             var metrics = new LabMetrics();
             metrics.Reset(0, 2, 100, 30);
+            metrics.RoomTransport = "UDP";
             metrics.State(St(3), .1, .1, "UDP");
             var text = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
             metrics.WriteCsv(text, new NetworkSimulationSettings(90, 20, 5, 42));
@@ -226,7 +227,7 @@ namespace Relay.Tests
             StringAssert.Contains("ack_unknown,0,", csv);
             string[] lines = csv.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             Assert.AreEqual(5, lines.Length); // header + match begin + first STATE interarrival + tick_late + unknown exact ack
-            foreach (string line in lines) Assert.AreEqual(27, line.Split(',').Length);
+            foreach (string line in lines) Assert.AreEqual(28, line.Split(',').Length);
             string[] unknown = lines[4].Split(',');
             Assert.AreEqual("UDP", unknown[2]);
             Assert.AreEqual("0", unknown[10]);
@@ -235,6 +236,7 @@ namespace Relay.Tests
             Assert.AreEqual("", unknown[18], "no server feedback means N/A queue, never zero");
             Assert.AreEqual("", unknown[25], "no server feedback means N/A stopped count");
             Assert.AreEqual("input_generation_before_app_simulation", unknown[26]);
+            Assert.AreEqual("UDP", unknown[27], "room_transport is the room's rule on every row");
         }
 
         [Test]
@@ -533,13 +535,14 @@ namespace Relay.Tests
         {
             var metrics = new LabMetrics();
             metrics.Reset(0, 1, 100, 30);
+            metrics.RoomTransport = "UDP";
             metrics.Ping(12, .05, "UDP");
             metrics.InputGenerated(1, .1, "UDP");
             metrics.State(St(1, 3, 70_000, 1_500), .2, .2, "UDP");
             metrics.Feedback(new PongFeedback { Tick = 15, QueueDepth = 1, WindowTicks = 15, QueueDepthSum = 21, QueueDepthMax = 3 }, .3);
             metrics.Feedback(new PongFeedback { Tick = 30, WindowTicks = 0 }, .4);
             string[] lines = Csv(metrics).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (string line in lines) Assert.AreEqual(27, line.Split(',').Length);
+            foreach (string line in lines) Assert.AreEqual(28, line.Split(',').Length);
             string[] ping = Row(lines, "ping_rtt_ms", 0);
             Assert.AreEqual("UDP", ping[2], "ping row carries the path its PONG took");
             Assert.AreEqual("12.000000", ping[11]);
@@ -556,7 +559,8 @@ namespace Relay.Tests
             Assert.AreEqual("100.000000", Row(lines, "input_response_cum_ms", 0)[11]);
             Assert.AreEqual("200.000000", Row(lines, "visible_ms", 0)[11]);
             string[] mean = Row(lines, "queue_window_mean", 0);
-            Assert.AreEqual("TCP", mean[2]);
+            Assert.AreEqual("TCP", mean[2], "queue feedback always arrives over TCP");
+            Assert.AreEqual("UDP", mean[27], "but the row still belongs to the UDP room");
             Assert.AreEqual("1.400000", mean[11]);
             Assert.AreEqual("3.000000", Row(lines, "queue_window_max", 0)[11]);
             string[] emptyMean = Row(lines, "queue_window_mean", 1);

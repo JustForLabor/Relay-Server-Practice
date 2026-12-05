@@ -122,6 +122,8 @@ namespace Pong.Game
         private double _interpolationDelayMs = double.NaN, _tickUs = double.NaN;
         private DateTime _utcStart;
         private int _policy;
+        /// <summary>방의 전송 방식("TCP" 또는 "UDP"). 줄마다 다른 arrived_via(그 값이 실제로 온 길)와 달리 경기 내내 같다.</summary>
+        public string RoomTransport { get; set; } = "-";
         public readonly MetricSeries Rtt = new MetricSeries();
         public readonly MetricSeries Response = new MetricSeries();
         public readonly MetricSeries Interarrival = new MetricSeries();
@@ -298,7 +300,7 @@ namespace Pong.Game
 
         public void WriteCsv(TextWriter writer, NetworkSimulationSettings simulation)
         {
-            writer.WriteLine("utc_timestamp,match_seconds,transport,policy_id,policy,delay_ms,jitter_ms,udp_loss_percent,seed,metric,valid,value,seq,tick,observed_ack_samples,skipped_sequences,unknown_ack_samples,feedback_valid,queue_depth,last_received_seq,applied_total,repeated_total,extra_total,late_dropped_total,overflow_dropped_total,stopped_total,input_clock_origin");
+            writer.WriteLine("utc_timestamp,match_seconds,arrived_via,policy_id,policy,delay_ms,jitter_ms,udp_loss_percent,seed,metric,valid,value,seq,tick,observed_ack_samples,skipped_sequences,unknown_ack_samples,feedback_valid,queue_depth,last_received_seq,applied_total,repeated_total,extra_total,late_dropped_total,overflow_dropped_total,stopped_total,input_clock_origin,room_transport");
             foreach (Record r in _records)
             {
                 writer.Write(_utcStart.AddSeconds(r.Time).ToString("O", CultureInfo.InvariantCulture));
@@ -331,7 +333,8 @@ namespace Pong.Game
                     writer.Write(','); writer.Write(r.Feedback.StoppedTotal);
                 }
                 else writer.Write(",,,,,,,,");
-                writer.WriteLine(",input_generation_before_app_simulation");
+                writer.Write(",input_generation_before_app_simulation");
+                writer.Write(','); writer.WriteLine(RoomTransport);
             }
         }
     }
