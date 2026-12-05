@@ -46,8 +46,17 @@ namespace Relay.Lobby
         private int _statusRtt = int.MinValue;
         private float _errorUntil;
 
-        /// <summary>네트워크 설정에서 고른 방 전송 방식. 방 생성과 빠른 입장이 쓴다.</summary>
+        /// <summary>방 생성과 빠른 입장이 쓰는 방 전송 방식. UDP가 안 되는 동안만 TCP로 내려간다.</summary>
         public RoomTransport Transport { get; private set; } = RoomTransport.Udp;
+
+        /// <summary>네트워크 설정의 확인으로 고른 값. 다시 접속해 UDP가 되면 Transport가 이 값으로 돌아온다.</summary>
+        private RoomTransport _chosenTransport = RoomTransport.Udp;
+
+        public void ChooseTransport(RoomTransport transport) => Transport = _chosenTransport = transport;
+
+        /// <summary>UDP 묶기 결과에 따른 Transport. 실패면 TCP, 성공이면 고른 값, 결과 전이면 지금 값을 그대로 둔다.</summary>
+        public static RoomTransport TransportAfterBind(UdpState bind, RoomTransport chosen, RoomTransport current) =>
+            bind == UdpState.Failed ? RoomTransport.Tcp : bind == UdpState.Bound ? chosen : current;
 
         public LobbyView(LobbyController lobby, RectTransform root)
         {
@@ -179,12 +188,16 @@ namespace Relay.Lobby
                 case LobbyScreen.Connect: _connect.Refresh(); break;
                 case LobbyScreen.List: _list.Refresh(); break;
                 case LobbyScreen.Create: _create.Refresh(); break;
+                case LobbyScreen.Network: _network.Refresh(); break;
                 case LobbyScreen.Waiting: _waiting.Refresh(); break;
             }
             if (_error.text.Length > 0 && Time.unscaledTime > _errorUntil) _error.text = "";
         }
 
-        /// <summary>오른쪽 위 "주소:포트  연결됨 · UDP". 경기 중에는 그 자리에 게임의 버튼이 있어 숨긴다.</summary>
+        /// <summary>
+        /// 오른쪽 위 "주소:포트  연결됨". 경기 중에는 그 자리에 게임의 버튼이 있어 숨긴다.
+        /// UDP 묶기 결과가 바뀌면 방 생성 · 빠른 입장의 전송 방식을 다시 정한다(TransportAfterBind).
+        /// </summary>
         private void RefreshStatus(LobbyState state)
         {
             bool show = state == LobbyState.Lobby || state == LobbyState.Room;
@@ -198,14 +211,13 @@ namespace Relay.Lobby
             if (bind != _statusBind)
             {
                 _statusBind = bind;
-                string udp = bind == UdpState.Bound ? " · UDP" : bind == UdpState.Failed ? " · TCP만" : " · UDP 확인 중";
-                _status.text = $"{_lobby.Host}:{_lobby.Port}  연결됨{udp}";
+                _status.text = $"{_lobby.Host}:{_lobby.Port}  연결됨";
+                Transport = TransportAfterBind(bind, _chosenTransport, Transport);
             }
             if (_lobby.RttMs != _statusRtt)
             {
                 _statusRtt = _lobby.RttMs;
-                _statusTip.Description = "접속하면 같은 포트로 UDP 연결을 시도합니다. 2초 안에 안 되면 TCP 방만 쓸 수 있습니다." +
-                    (_statusRtt >= 0 ? $" 지금 RTT는 {_statusRtt} ms입니다." : "");
+                _statusTip.Description = _statusRtt >= 0 ? $"RTT {_statusRtt} ms" : "";
             }
         }
     }

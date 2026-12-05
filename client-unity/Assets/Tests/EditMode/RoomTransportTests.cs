@@ -33,5 +33,20 @@ namespace Relay.Tests
             // 코드 입장은 방의 전송 방식을 모르므로 결과만 나왔으면 보낸다: UDP 방이면 서버가 UDP_REQUIRED로 답한다.
             Assert.IsNull(LobbyController.RoomActionBlock(LobbyState.Lobby, UdpState.Failed, null));
         }
+
+        [Test]
+        public void Transport_FallsBackToTcpOnFailure_AndReturnsToChoiceWhenBound()
+        {
+            // UDP가 막힌 서버: 고른 값이 UDP여도 TCP로 내려간다.
+            RoomTransport t = LobbyView.TransportAfterBind(UdpState.Failed, RoomTransport.Udp, RoomTransport.Udp);
+            Assert.AreEqual(RoomTransport.Tcp, t);
+            // 다시 접속해 결과를 기다리는 동안은 그대로 둔다.
+            t = LobbyView.TransportAfterBind(UdpState.Binding, RoomTransport.Udp, t);
+            Assert.AreEqual(RoomTransport.Tcp, t);
+            // UDP가 되는 서버: 고른 값(UDP)으로 돌아온다.
+            Assert.AreEqual(RoomTransport.Udp, LobbyView.TransportAfterBind(UdpState.Bound, RoomTransport.Udp, t));
+            // TCP를 고른 사람은 UDP가 돼도 TCP다.
+            Assert.AreEqual(RoomTransport.Tcp, LobbyView.TransportAfterBind(UdpState.Bound, RoomTransport.Tcp, RoomTransport.Tcp));
+        }
     }
 }

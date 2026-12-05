@@ -294,10 +294,20 @@ namespace Relay.Lobby
                     () => lobby.CreateRoom(_private, view.Transport));
             }
 
-            public void Open() =>
-                _summary.text = _view.Transport.DisplayName() + " · " + _view._lobby.RoomNetworkSummary;
+            private RoomTransport _summaryTransport;
 
-            public void Refresh() => UiKit.Enable(_create, _view._lobby.RoomActionBlock(null) == null);
+            public void Open()
+            {
+                _summaryTransport = _view.Transport;
+                _summary.text = _summaryTransport.DisplayName() + " · " + _view._lobby.RoomNetworkSummary;
+            }
+
+            /// <summary>화면을 연 뒤에 UDP 실패로 Transport가 TCP로 바뀌면 요약을 다시 쓴다.</summary>
+            public void Refresh()
+            {
+                if (_view.Transport != _summaryTransport) Open();
+                UiKit.Enable(_create, _view._lobby.RoomActionBlock(null) == null);
+            }
         }
 
         /// <summary>네트워크 설정 (66:53): 방 공통 Transport와 게임의 네트워크 규칙. 확인을 눌러야 방 생성에 쓰인다.</summary>
@@ -305,7 +315,9 @@ namespace Relay.Lobby
         {
             private readonly LobbyView _view;
             private readonly UiChoice _transport;
+            private readonly UiTooltip _udpTip;
             private RoomTransport _draft;
+            private bool? _udpShown;
 
             public NetworkScreen(LobbyView view, RectTransform root)
             {
@@ -317,12 +329,12 @@ namespace Relay.Lobby
                 _transport = UiKit.Segment(root, "TransportChoice", 64, 256, 440, 48, 12, new[] { "TCP", "UDP" },
                     ButtonKind.Secondary, 6f, index => _draft = index == 1 ? RoomTransport.Udp : RoomTransport.Tcp);
                 UiKit.Tooltip(_transport[0], "TCP 방에는 누구나 들어올 수 있습니다.");
-                UiKit.Tooltip(_transport[1], "UDP 방에는 UDP가 연결된 플레이어만 들어옵니다.");
+                _udpTip = UiKit.Tooltip(_transport[1], "");
                 lobby.BuildRoomNetwork(UiKit.Rect(root, "GameNetwork", 640, 224, 576, 340));
                 UiKit.Button(root, "Back", "이전", 64, 688, 192, 48, ButtonKind.Secondary, () => view.Show(LobbyScreen.Create));
                 UiKit.Button(root, "Confirm", "확인", 1024, 688, 192, 48, ButtonKind.Primary, () =>
                 {
-                    view.Transport = _draft;
+                    view.ChooseTransport(_draft);
                     lobby.ApplyRoomNetwork(true);
                     view.Show(LobbyScreen.Create);
                 });
@@ -332,6 +344,22 @@ namespace Relay.Lobby
             {
                 _draft = _view.Transport;
                 _transport.Select(_draft == RoomTransport.Udp ? 1 : 0);
+                _udpShown = null;
+                Refresh();
+            }
+
+            /// <summary>화면을 연 뒤에 UDP 실패가 정해져도 UDP 버튼을 끄고 TCP를 고른다.</summary>
+            public void Refresh()
+            {
+                bool udp = _view._lobby.Bind != UdpState.Failed;
+                if (udp == _udpShown) return;
+                _udpShown = udp;
+                UiKit.Enable(_transport[1], udp);
+                _udpTip.Description = udp ? "UDP 연결을 마친 플레이어만 UDP 방에 들어갈 수 있습니다."
+                    : "UDP 연결이 안 돼서 UDP 방을 만들 수 없습니다.";
+                if (udp || _draft != RoomTransport.Udp) return;
+                _draft = RoomTransport.Tcp;
+                _transport.Select(0);
             }
 
             public void Discard() => _view._lobby.ApplyRoomNetwork(false);
