@@ -5,26 +5,26 @@
 
 ## 배경
 
-- 처음 설계는 메인 루프가 Pong을 직접 부르고, 입력 · 상태 메시지가 Pong 형식으로 프로토콜에 고정되어 있었다. 방 인원(2명)과 진행 간격(30Hz)도 서버 전체에 고정이었다.
+- 처음 설계는 메인 루프가 Pong을 직접 부르고, 입력, 상태 메시지가 Pong 형식으로 프로토콜에 고정되어 있었다. 방 인원(2명)과 진행 간격(30Hz)도 서버 전체에 고정이었다.
 - 이대로면 다른 게임을 붙일 때마다 서버 핵심 코드를 고쳐야 하고, 서버가 계산하지 않고 전달만 하는 방식(릴레이)은 넣을 수 없다.
 - 접속, 메시지 자르기, 로비, 방, 진행 시계는 어떤 게임이든 같다.
-- 현업 게임 서버(Nakama, Colyseus, Photon 등)도 로비 · 방 · 접속을 공통으로 두고 게임 로직을 따로 붙인다.
+- 현업 게임 서버(Nakama, Colyseus, Photon 등)도 로비, 방, 접속을 공통으로 두고 게임 로직을 따로 붙인다.
 
 ## 결정
 
 1. **서버 코드**를 공통 영역(코어)과 게임 모듈로 나눈다. 둘 사이의 약속은 `server/src/game_api.h` 하나다.
-   - 게임 모듈은 `game_def`(게임 번호, 이름, 최소 · 최대 인원, 진행 간격, 입력 길이 상한, 함수 7개)를 하나 내놓는다.
-   - 방 규칙 값(Pong의 경기장 크기 · 속도 · 승리 점수 등)도 게임이 정한다. 방을 만든 사람이 보낸 값을 게임의 `settings_resolve`가 검사해 방에 고정하고, 코어는 내용을 해석하지 않는다(2026-11-21 추가: 규칙을 Unity Inspector에서 조정하기 위해).
-   - 코어는 `game_def`의 함수만 부르고, 게임은 코어가 준 `game_host`(보내기 · 모두에게 보내기 · 경기 끝내기)로만 플레이어에게 데이터를 보낸다.
+   - 게임 모듈은 `game_def`(게임 번호, 이름, 최소, 최대 인원, 진행 간격, 입력 길이 상한, 함수 7개)를 하나 내놓는다.
+   - 방 규칙 값(Pong의 경기장 크기, 속도, 승리 점수 등)도 게임이 정한다. 방을 만든 사람이 보낸 값을 게임의 `settings_resolve`가 검사해 방에 고정하고, 코어는 내용을 해석하지 않는다(2026-11-21 추가: 규칙을 Unity Inspector에서 조정하기 위해).
+   - 코어는 `game_def`의 함수만 부르고, 게임은 코어가 준 `game_host`(보내기, 모두에게 보내기, 경기 끝내기)로만 플레이어에게 데이터를 보낸다.
    - 게임은 보낼 때 "반드시 도착(신뢰)" 또는 "최신 것만 중요(비신뢰)"만 고른다. TCP인지 UDP인지는 코어가 정한다(ADR 0001의 2차와 맞물림).
 2. **프로토콜**을 공통 메시지와 게임 메시지로 나눈다.
-   - type 번호의 높은 두 비트로 방향(클라이언트 → 서버, 서버 → 클라이언트)과 층(공통, 게임)을 구분한다.
+   - type 번호의 높은 두 비트로 방향(클라이언트 -> 서버, 서버 -> 클라이언트)과 층(공통, 게임)을 구분한다.
    - 게임 메시지는 `GAME_IN`(0x40)과 `GAME_OUT`(0xC0) 두 개뿐이다. 코어는 길이만 검사하고 내용은 게임이 정한다.
    - 접속 직후 서버가 `WELCOME`으로 등록된 게임 목록을 알려 준다.
 3. **이번에 만드는 게임**은 두 개다.
    - Pong(`game_id` 1): 서버가 30Hz로 계산하는 권위적 방식.
    - Relay(`game_id` 2): 서버는 계산 없이 같은 방에 전달만 한다.
-4. **Unity 클라이언트**도 같은 경계로 공통 부분(접속 · 로비)과 게임 부분(Pong)을 나눈다.
+4. **Unity 클라이언트**도 같은 경계로 공통 부분(접속, 로비)과 게임 부분(Pong)을 나눈다.
 
 ## 결과
 
@@ -34,9 +34,9 @@
   - 코어 테스트와 게임 테스트를 따로 할 수 있다. Pong 진행 함수는 네트워크 없이 단위 테스트한다.
 - 대가
   - 함수 포인터 표 한 겹이 생긴다. 호출 비용은 진행 한 번에 방마다 몇 번 수준이라 무시할 만하다(측정 전 추정).
-  - 게임 메시지 안에 종류 바이트를 하나 더 둔다(Pong의 `STATE` · `GOAL`). 메시지마다 1바이트.
+  - 게임 메시지 안에 종류 바이트를 하나 더 둔다(Pong의 `STATE`, `GOAL`). 메시지마다 1바이트.
   - 인원과 진행 간격이 방마다 달라져서, 진행 시계와 방 상태 처리가 조금 일반적이 된다.
-- 확인한 것: 이 약속만 보고 Relay 게임을 만들 수 있는지, 가짜 코어 위에서 throwaway 프로그램으로 돌려 봤다(2026-11-21). 3명 방에서 slot 1이 보낸 데이터를 slot 0 · 2만 한 번씩 받았고, `-Wall -Wextra -Wpedantic -Werror`와 ASan/UBSan에서 경고 · 보고가 없었다.
+- 확인한 것: 이 약속만 보고 Relay 게임을 만들 수 있는지, 가짜 코어 위에서 throwaway 프로그램으로 돌려 봤다(2026-11-21). 3명 방에서 slot 1이 보낸 데이터를 slot 0, 2만 한 번씩 받았고, `-Wall -Wextra -Wpedantic -Werror`와 ASan/UBSan에서 경고, 보고가 없었다.
 
 ## 다시 볼 조건
 
@@ -45,10 +45,10 @@
 
 ## 경계 지키기 (2026-11-27)
 
-- 점검에서 코어의 `games.c`가 `games/pong.h` · `games/relay.h`를 include하고 `pong_game` · `relay_game`을 직접 참조하던 것을 찾았다. 게임 모듈은 같은 include 경로로 컴파일돼 코어 헤더를 써도 빌드가 막지 못했고, 게임 단위 테스트는 서버 전체와 링크했다.
+- 점검에서 코어의 `games.c`가 `games/pong.h`, `games/relay.h`를 include하고 `pong_game`, `relay_game`을 직접 참조하던 것을 찾았다. 게임 모듈은 같은 include 경로로 컴파일돼 코어 헤더를 써도 빌드가 막지 못했고, 게임 단위 테스트는 서버 전체와 링크했다.
 - 고친 것:
-  - 등록 목록은 게임 쪽 `games/registry.c`가 `game_api.h`의 `game_registry` · `game_registry_count`로 내놓는다. 코어는 구체 게임 이름을 모른다.
+  - 등록 목록은 게임 쪽 `games/registry.c`가 `game_api.h`의 `game_registry`, `game_registry_count`로 내놓는다. 코어는 구체 게임 이름을 모른다.
   - Makefile은 게임 모듈과 게임 단위 테스트를 코어 include 경로 없이 컴파일하고, 게임 테스트를 게임 목적 파일만으로 링크한다. 게임이 `game_api.h` 밖의 코어에 기대면 빌드가 깨진다.
   - `tools/check_layers.py`(`make check-layers`, `make test`의 첫 단계)가 규칙을 검사한다: `game_api.h`는 표준 헤더만, 게임은 `game_api.h`와 games/ 안 헤더만, 코어는 games/ 헤더와 게임이 내놓는 이름을 쓰지 않는다. 예전 구조에 돌리면 위반 4건으로 실패한다.
-  - Unity도 같은 경계로 정리했다: 공통 로비에 있던 Pong 입력 정책 제목 · 설명과 제목 "Relay Pong"을 게임(`IRoomGame.Title` · `BuildRoomOptions`)으로 옮겼다. 방 정보 줄의 Transport는 로비가, 게임 규칙 설명은 게임이 만든다. 2026-11-28에 로비를 Figma 화면으로 옮기며 `BuildRoomOptions` · `RoomRulesDescription`을 화면 자리별 멤버로 바꿨다: `BuildRoomBasics`(방 생성 왼쪽 열) · `BuildRoomNetwork` + `ApplyRoomNetwork`(네트워크 설정 오른쪽 열과 확인 · 이전) · `RoomNetworkSummary`(방 생성 요약) · `RoomFacts`(대기 화면 규칙 값). 나눔은 그대로다: 로비는 자리만 내주고 무엇을 그릴지는 게임이 정한다.
-  - 같은 날 Unity의 통신 부분과 게임 부분을 어셈블리로 나눴다. 전에는 게임(`GameManager`)이 서버 주소를 갖고 `LobbyController.Begin`으로 접속을 시작했고, `Pong.Game`이 `Relay.Lobby`를 참조해 로비의 무엇이든 부를 수 있었다. 지금은 `Relay.Session`에 `IRoomGame`(세션 → 게임)과 `IRoomSession`(게임 → 세션)만 두고, `LobbyController`가 조립하는 쪽이 되어 `IRoomGame.Attach(session, uiRoot)`로 게임을 붙인다. `Pong.Game`은 `Relay.Lobby`를 참조하지 않으므로 게임이 로비 · 소켓을 직접 쓰면 컴파일되지 않는다. 네트워크 흉내 큐는 `Relay.Net`의 `RelayLink`로 옮겼다. 구조는 overview.md 7장.
+  - Unity도 같은 경계로 정리했다: 공통 로비에 있던 Pong 입력 정책 제목, 설명과 제목 "Relay Pong"을 게임(`IRoomGame.Title`, `BuildRoomOptions`)으로 옮겼다. 방 정보 줄의 Transport는 로비가, 게임 규칙 설명은 게임이 만든다. 2026-11-28에 로비를 Figma 화면으로 옮기며 `BuildRoomOptions`, `RoomRulesDescription`을 화면 자리별 멤버로 바꿨다: `BuildRoomBasics`(방 생성 왼쪽 열), `BuildRoomNetwork` + `ApplyRoomNetwork`(네트워크 설정 오른쪽 열과 확인, 이전), `RoomNetworkSummary`(방 생성 요약), `RoomFacts`(대기 화면 규칙 값). 나눔은 그대로다: 로비는 자리만 내주고 무엇을 그릴지는 게임이 정한다.
+  - 같은 날 Unity의 통신 부분과 게임 부분을 어셈블리로 나눴다. 전에는 게임(`GameManager`)이 서버 주소를 갖고 `LobbyController.Begin`으로 접속을 시작했고, `Pong.Game`이 `Relay.Lobby`를 참조해 로비의 무엇이든 부를 수 있었다. 지금은 `Relay.Session`에 `IRoomGame`(세션 -> 게임)과 `IRoomSession`(게임 -> 세션)만 두고, `LobbyController`가 조립하는 쪽이 되어 `IRoomGame.Attach(session, uiRoot)`로 게임을 붙인다. `Pong.Game`은 `Relay.Lobby`를 참조하지 않으므로 게임이 로비, 소켓을 직접 쓰면 컴파일되지 않는다. 네트워크 흉내 큐는 `Relay.Net`의 `RelayLink`로 옮겼다. 구조는 overview.md 7장.
