@@ -63,7 +63,7 @@ namespace Pong.Game
             _serverValue = Legend(0, "Server", ServerColor, out Text serverLabel);
             _serverTip = UiKit.Tooltip(serverLabel, "");
             _networkValue = Legend(1, "Network", NetworkColor, out Text networkLabel);
-            UiKit.Tooltip(networkLabel, "네트워크를 오가는 데 쓴 시간입니다. RTT와 거의 같아야 합니다.");
+            UiKit.Tooltip(networkLabel, "입력이 서버까지 갔다가 결과가 돌아오는 데 걸린 시간입니다. 서버 안에서 기다린 시간은 빠지므로 RTT와 거의 같습니다.");
             _clientValue = Legend(2, "Client", ClientColor, out Text clientLabel);
             UiKit.Tooltip(clientLabel, "게임 상태가 도착한 뒤 화면에 반영되기까지 기다린 시간입니다.");
             _interpolationValue = Legend(3, "보간", Color.clear, out Text interpolationLabel);
@@ -150,7 +150,7 @@ namespace Pong.Game
             _counts.text = $"Applied {Count(fed, f.AppliedTotal)} · Repeated {Count(fed, f.RepeatedTotal)} · Extra {Count(fed, f.ExtraTotal)} ·";
             _drops.text = $"Late / Overflow {Count(fed, f.LateDroppedTotal)} / {Count(fed, f.OverflowDroppedTotal)}";
             _samples.text = $"Samples {Count(true, (uint)metrics.CumSamples)} · Skipped {Count(true, metrics.SkippedSequences)} · Seed {seed}";
-            _countsTip.Description = "서버가 경기 시작부터 센 값입니다. Applied는 쓴 입력, Repeated는 입력이 없어 직전 방향을 이어 간 tick, Extra는 한 tick에 더 쓴 입력입니다. " +
+            _countsTip.Description = "서버가 경기 시작부터 센 값입니다. Applied는 쓴 입력, Repeated는 큐가 비어 마지막 입력을 한 번 더 쓴 tick, Extra는 한 tick에 더 쓴 입력입니다. " +
                 $"Burst Budget에서 멈춘 tick은 {Count(fed, f.StoppedTotal)}번입니다.";
             _samplesTip.Description = "Samples는 응답 시간을 측정한 입력 수입니다. Skipped는 확인 번호가 건너뛴 입력, Seed는 내 환경의 난수 시드입니다.";
         }

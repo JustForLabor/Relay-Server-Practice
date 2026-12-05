@@ -199,7 +199,7 @@ namespace Pong.Game
 
         private static readonly string[] PolicyMeanings =
         {
-            "서버는 한 tick에 입력을 하나만 씁니다. 큐가 비면 직전 방향을 이어 갑니다.",
+            "서버는 한 tick에 입력을 하나만 씁니다. 큐가 비면 마지막 입력(위, 아래, 멈춤)을 한 번 더 씁니다.",
             "입력이 밀리면 서버가 한 tick에 두 개씩 씁니다.",
             "서버가 오래된 입력을 버리고 최근 입력 하나만 남깁니다.",
             "못 쓴 tick만큼 이동이 쌓였다가 한 번에 반영됩니다. 큐가 비면 패들이 멈춥니다.",
@@ -523,7 +523,7 @@ namespace Pong.Game
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 using (var writer = new StreamWriter(full, false, new System.Text.UTF8Encoding(true)))
                     _metrics.WriteCsv(writer, _session.Simulation);
-                ShowCsvStatus("저장했습니다\n" + Path.GetFileName(full), false);
+                ShowCsvStatus("저장 완료\n" + Path.GetFileName(full), false);
                 _session.Log.Write($"CSV exported path={full} rows={_metrics.RecordCount}");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)

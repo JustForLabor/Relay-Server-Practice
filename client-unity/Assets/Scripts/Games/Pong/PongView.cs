@@ -143,7 +143,7 @@ namespace Pong.Game
             UiKit.Tooltip(leave, "방 목록으로 나갑니다. 경기 중이면 경기가 끝납니다.");
             _metricsButton = UiKit.Button(_match, "MetricsButton", "Metrics", 1092, 28, 148, 44, ButtonKind.Secondary,
                 () => onMetrics?.Invoke());
-            UiKit.Tooltip(_metricsButton, "응답 시간 분해 카드를 엽니다.");
+            UiKit.Tooltip(_metricsButton, "응답 시간 세부 창을 엽니다.");
 
             _field = UiKit.Rect(_match, "PongField", FieldClosed.x, FieldClosed.y, FieldClosed.width, FieldClosed.height);
             Image fill = _field.gameObject.AddComponent<Image>();
