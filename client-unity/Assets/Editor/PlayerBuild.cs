@@ -9,13 +9,17 @@ namespace Relay.EditorTools
     /// 검증용 실행 파일 빌드. 씬 빌드(Relay/Build Main Scene)와 달리 플레이어를 만든다.
     /// batch: Unity -executeMethod Relay.EditorTools.PlayerBuild.Build (Windows)
     ///        Unity -executeMethod Relay.EditorTools.PlayerBuild.BuildMac (macOS, Mac Build Support 모듈 필요)
+    ///        Unity -executeMethod Relay.EditorTools.PlayerBuild.BuildLinux (Linux x86_64, Linux Build Support 모듈 필요)
     /// </summary>
     public static class PlayerBuild
     {
         private const string Output = "Builds/Win64/RelayPong.exe";
         private const string MacOutput = "Builds/Mac/RelayPong.app";
+        private const string LinuxOutput = "Builds/Linux/RelayPong.x86_64";
 
         public static void Build() => Run(Output, BuildTarget.StandaloneWindows64);
+
+        public static void BuildLinux() => Run(LinuxOutput, BuildTarget.StandaloneLinux64);
 
         /// <summary>Intel과 Apple Silicon을 함께 담은 Universal 앱을 만든다.</summary>
         public static void BuildMac()

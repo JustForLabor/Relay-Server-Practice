@@ -46,10 +46,10 @@ C로 직접 만든 게임 서버에 Unity Pong 클라이언트가 접속해 인�
 
 ## 플레이
 
-Windows 10 이상이나 macOS 12 이상이면 Unity 없이 해 볼 수 있다.
+Windows 10 이상, macOS 12 이상, Ubuntu 22.04 이상(x86_64)이면 Unity 없이 해 볼 수 있다.
 
-1. [Releases](https://github.com/JustForLabor/Relay-Server-Practice/releases/latest)에서 Windows는 `RelayPong-win64.zip`, Mac은 `RelayPong-mac.zip`을 받아 압축을 푼다.
-2. Windows는 `RelayPong.exe`, Mac은 `RelayPong.app`을 실행한다. Mac에서 "확인할 수 없는 개발자" 경고가 뜨면 시스템 설정 -> 개인정보 보호 및 보안에서 **그래도 열기**를 누른다. 터미널에서 `xattr -cr RelayPong.app`을 실행한 뒤 열어도 된다.
+1. [Releases](https://github.com/JustForLabor/Relay-Server-Practice/releases/latest)에서 Windows는 `RelayPong-win64.zip`, Mac은 `RelayPong-mac.zip`, Linux는 `RelayPong-linux.zip`을 받아 압축을 푼다.
+2. Windows는 `RelayPong.exe`, Mac은 `RelayPong.app`, Linux는 `RelayPong/RelayPong.x86_64`를 실행한다. Mac에서 "확인할 수 없는 개발자" 경고가 뜨면 시스템 설정 -> 개인정보 보호 및 보안에서 **그래도 열기**를 누른다. 터미널에서 `xattr -cr RelayPong.app`을 실행한 뒤 열어도 된다.
 3. 접속 화면 Server 칸에는 배포 서버 주소 `152.67.218.76`(Port `7777`)이 이미 입력되어 있으니 그대로 **접속**을 누른다.
 4. **방 생성** 탭에서 **상대**를 **봇**으로 고르고 **생성**을 누르면 경기가 시작된다.
 
