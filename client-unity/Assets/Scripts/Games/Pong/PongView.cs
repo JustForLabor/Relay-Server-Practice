@@ -143,7 +143,7 @@ namespace Pong.Game
             UiKit.Tooltip(leave, "방에서 나가 방 목록으로 돌아갑니다. 경기 중이면 경기가 끝납니다.");
             _metricsButton = UiKit.Button(_match, "MetricsButton", "Metrics", 1092, 28, 148, 44, ButtonKind.Secondary,
                 () => onMetrics?.Invoke());
-            UiKit.Tooltip(_metricsButton, "응답 시간 분해 · 서버 처리 계수 · CSV 저장");
+            UiKit.Tooltip(_metricsButton, "응답 시간 분해, 서버 처리 횟수, CSV 저장");
 
             _field = UiKit.Rect(_match, "PongField", FieldClosed.x, FieldClosed.y, FieldClosed.width, FieldClosed.height);
             Image fill = _field.gameObject.AddComponent<Image>();
@@ -163,20 +163,20 @@ namespace Pong.Game
             _winValue = UiKit.Meter(_side, "승리 점수", "—", 1000, 168, 240);
             _simValue = UiKit.Meter(_side, "Simulation", "—", 1000, 252, 240);
             _lossValue = UiKit.Meter(_side, "Packet Loss", "—", 1000, 336, 240);
-            UiKit.Tooltip(_transportValue, "이 방의 게임 입력 · 상태가 오가는 길. 방 · 득점 등 신뢰 메시지는 항상 TCP입니다.");
-            UiKit.Tooltip(_policyValue, "서버가 이 방의 입력 큐를 처리하는 공통 정책");
-            UiKit.Tooltip(_simValue, "이 클라이언트에 적용한 지연 / 지터. 실제 측정 지연과는 다릅니다.");
-            UiKit.Tooltip(_lossValue, "이 클라이언트의 UDP 게임 프레임에 적용한 손실률. TCP에는 적용하지 않습니다.");
-            UiKit.Text(_side, "Hint", "방향키 이동", 64, 576, 200, 20, 14, UiKit.Muted);
+            UiKit.Tooltip(_transportValue, "이 방에서 입력과 게임 상태를 보내는 방식입니다. 로비, 점수 같은 메시지는 항상 TCP입니다.");
+            UiKit.Tooltip(_policyValue, "서버가 이 방의 입력 큐를 처리하는 방식");
+            UiKit.Tooltip(_simValue, "내 환경에서 설정한 지연과 jitter입니다. 실제로 측정한 지연이 아닙니다.");
+            UiKit.Tooltip(_lossValue, "내 환경에서 설정한 UDP 손실률입니다. TCP에는 적용하지 않습니다.");
+            UiKit.Text(_side, "Hint", "W, S 또는 방향키로 이동", 64, 576, 200, 20, 14, UiKit.Muted);
 
             _rtt = new MiniMetric(_match, "RTT", " ms", 64, UiKit.Accent, GraphScale.Milliseconds, false,
-                "Ping 왕복 시간 · 수신 스레드 도착 기준, 화면 프레임 대기 제외 · UDP 방은 UDP PING, 로비 · TCP 방은 TCP PING · 최근 10초");
+                "PING 왕복 시간입니다. UDP 방은 UDP, 로비와 TCP 방은 TCP로 측정합니다. 최근 10초");
             _response = new MiniMetric(_match, "Input Response Time", " ms", 356, UiKit.Mine, GraphScale.Response, false,
-                "입력을 만든 때부터 그 입력의 결과(반영 또는 폐기)가 처음 보인 STATE가 도착할 때까지 · 건너뛴 번호도 표본 · 최근 1초 평균 · 화면 프레임 대기와 보간 지연은 들지 않습니다.");
+                "입력을 만든 순간부터 그 결과가 담긴 STATE가 도착할 때까지 걸린 시간입니다. 최근 1초 평균이며, 화면 프레임 대기와 보간은 포함하지 않습니다.");
             _interarrival = new MiniMetric(_match, "State Interarrival", " ms", 648, UiKit.Ink, GraphScale.Milliseconds, false,
-                "클라이언트가 연속 STATE를 받은 간격 · 최근 10초");
+                "STATE를 연달아 받은 간격입니다. 최근 10초");
             _queue = new MiniMetric(_match, "Input Queue", "", 940, UiKit.Muted, GraphScale.Queue, true,
-                "서버 INPUT_FEEDBACK이 보고한 내 입력 큐 길이 · 최근 10초");
+                "서버가 알려 준 내 입력 큐 길이입니다. 최근 10초");
             UiKit.Text(_match, "Window", "최근 10초", 64, 770, 100, 17, 12, UiKit.Muted);
 
             // 결과는 경기 면을 대신하는 전체 화면이다(시안 05). 연결 상태 글자는 로비가 같은 자리에 그린다.

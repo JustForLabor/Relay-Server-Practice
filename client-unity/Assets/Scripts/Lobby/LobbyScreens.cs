@@ -84,8 +84,8 @@ namespace Relay.Lobby
                 UiKit.SetKind(_connect, offline ? ButtonKind.Primary : ButtonKind.Secondary);
                 _progress.text = offline ? "" : "접속 중";
                 NetworkSimulationSettings s = lobby.Simulation;
-                _envTip.Description = "접속 전에 내 연결에만 거는 Delay · Jitter · UDP Packet Loss. " +
-                    $"지금 {s.DelayMs} ms / ±{s.JitterMs} ms / {s.LossPercent}% · Seed {s.Seed}";
+                _envTip.Description = "접속 전에 내 연결에 거는 Delay, Jitter, UDP Packet Loss입니다. " +
+                    $"현재 {s.DelayMs} ms / ±{s.JitterMs} ms / {s.LossPercent}%, Seed {s.Seed}";
             }
         }
 
@@ -102,12 +102,12 @@ namespace Relay.Lobby
                 Title(root, "내 환경", 240, 168);
                 UiKit.Text(root, "Subtitle", "접속 전 설정", 240, 222, 300, 22, 16, UiKit.Muted);
                 _delay = Row(root, "Delay", 285, 500, v => v + " ms",
-                    "내 연결의 송신 · 수신 애플리케이션 프레임 각각에 적용하는 지연입니다. UDP 연결 확인은 제외합니다. 0–500 ms");
+                    "보내고 받는 메시지마다 더하는 지연입니다. 0-500 ms");
                 _jitter = Row(root, "Jitter", 383, 200, v => "±" + v + " ms",
-                    "기본 지연 주변의 무작위 편차입니다. TCP는 순서를 보존하며 UDP는 순서가 바뀔 수 있습니다. 0–200 ms");
+                    "지연에 더하는 무작위 변동입니다. UDP는 순서가 바뀔 수 있습니다. 0-200 ms");
                 _loss = Row(root, "UDP Packet Loss", 481, 30, v => v + "%",
-                    "UDP 게임 프레임에만 적용합니다. TCP와 UDP 연결 확인은 손실 대상이 아닙니다. 0–30%");
-                Caption(root, "Seed", 240, 584, "지연 · 지터 · 손실 난수 시드입니다. 같은 조건의 실험을 반복할 때 같은 값을 씁니다.");
+                    "UDP 게임 메시지에만 적용합니다. 0-30%");
+                Caption(root, "Seed", 240, 584, "지연과 손실을 만드는 난수 시드입니다. 같은 값이면 같은 조건이 재현됩니다.");
                 _seed = UiKit.Input(root, "Input_Seed", 240, 614, 180, 52, 11);
                 _seed.contentType = InputField.ContentType.IntegerNumber;
                 UiKit.Button(root, "Reset", "초기화", 784, 628, 120, 48, ButtonKind.Text, () => Load(default, 1));
@@ -170,8 +170,8 @@ namespace Relay.Lobby
                 _view = view;
                 LobbyController lobby = view._lobby;
                 Caption(root, "방", 64, 221);
-                Caption(root, "Transport", 440, 221, "그 방의 게임 입력 · 상태가 오가는 길. UDP 방은 UDP가 연결된 플레이어만 들어갈 수 있습니다.");
-                Caption(root, "Input Buffer", 616, 221, "서버의 입력 큐 처리 방식. 방 목록에는 실려 오지 않아 들어간 뒤 대기 화면에서 보입니다.");
+                Caption(root, "Transport", 440, 221, "입력과 게임 상태를 보내는 방식입니다. UDP 방은 UDP가 연결된 플레이어만 들어갈 수 있습니다.");
+                Caption(root, "Input Buffer", 616, 221, "입력 큐 처리 방식입니다. 방 목록에는 나오지 않고 방에 들어가면 보입니다.");
                 Caption(root, "인원", 872, 221);
 
                 // 방이 화면보다 많으면 표 안에서만 굴린다. 투명 판이 휠 · 끌기를 받는다.
@@ -196,8 +196,8 @@ namespace Relay.Lobby
                 UiKit.Button(root, "Refresh", "갱신", 888, 652, 120, 48, ButtonKind.Text, lobby.RequestRoomList);
                 _quick = UiKit.Button(root, "QuickJoin", "빠른 입장", 1024, 652, 192, 48, ButtonKind.Primary,
                     () => lobby.QuickJoin(view.Transport));
-                UiKit.Tooltip(_quick, "가장 오래 기다린 공개 방에 들어갑니다. 없으면 기본 규칙으로 새 방을 만듭니다. " +
-                    "Transport는 방 생성의 네트워크 설정에서 고른 값을 씁니다.");
+                UiKit.Tooltip(_quick, "같은 Transport의 공개 방 중 가장 오래 기다린 방에 들어가고, 없으면 새 방을 만듭니다. " +
+                    "Transport는 방 생성 탭에서 고른 값을 씁니다.");
             }
 
             public void ShowRooms(RoomList list)
@@ -251,13 +251,13 @@ namespace Relay.Lobby
             {
                 _view = view;
                 LobbyController lobby = view._lobby;
-                Caption(root, "공개 범위", 64, 208, "공개 방은 방 목록에 보입니다. 비공개 방은 입장 코드로만 들어옵니다.");
+                Caption(root, "공개 범위", 64, 208, "공개 방은 방 목록에 보이고, 비공개 방은 입장 코드로만 들어올 수 있습니다.");
                 UiChoice visibility = UiKit.Segment(root, "Visibility", 64, 238, 440, 52, 8, new[] { "공개", "비공개" },
                     ButtonKind.Plain, 4f, index => _private = index == 1);
                 visibility.Select(0);
                 lobby.BuildRoomBasics(UiKit.Rect(root, "GameBasics", 64, 336, 440, 240));
 
-                Caption(root, "네트워크", 640, 208, "이 방의 Transport와 입력 큐 처리 방식. 서버가 방의 모든 플레이어에게 같게 적용합니다.");
+                Caption(root, "네트워크", 640, 208, "이 방의 Transport와 Input Buffer입니다. 방 전체에 똑같이 적용됩니다.");
                 _summary = UiKit.Text(root, "NetworkSummary", "", 640, 238, 400, 28, 20, UiKit.Ink);
                 UiKit.Button(root, "NetworkButton", "네트워크 설정", 640, 274, 160, 48, ButtonKind.Secondary,
                     () => view.Show(LobbyScreen.Network));
@@ -284,12 +284,12 @@ namespace Relay.Lobby
                 _view = view;
                 LobbyController lobby = view._lobby;
                 UiKit.Text(root, "Title", "네트워크 설정", 64, 112, 400, 45, 32, UiKit.Ink, TextAnchor.MiddleLeft, UiKit.BoldFont);
-                UiKit.Text(root, "Subtitle", "방 참가자 모두에게 같게 적용", 64, 161, 400, 22, 16, UiKit.Muted);
-                Caption(root, "Transport", 64, 224, "게임 입력 · 상태가 오가는 길입니다. 방 · 득점 등 신뢰 메시지는 항상 TCP입니다.");
+                UiKit.Text(root, "Subtitle", "방 전체에 적용", 64, 161, 400, 22, 16, UiKit.Muted);
+                Caption(root, "Transport", 64, 224, "입력과 게임 상태를 보내는 방식입니다. 로비, 점수 같은 메시지는 항상 TCP입니다.");
                 _transport = UiKit.Segment(root, "TransportChoice", 64, 256, 440, 48, 12, new[] { "TCP", "UDP" },
                     ButtonKind.Secondary, 6f, index => _draft = index == 1 ? RoomTransport.Udp : RoomTransport.Tcp);
-                UiKit.Tooltip(_transport[0], "입력 · 상태를 모두 TCP로 주고받습니다. UDP 연결 여부와 상관없이 누구나 들어올 수 있습니다.");
-                UiKit.Tooltip(_transport[1], "입력 · 상태를 UDP로 주고받습니다. UDP가 연결된 플레이어만 들어올 수 있습니다.");
+                UiKit.Tooltip(_transport[0], "입력과 상태를 TCP로 보냅니다. 누구나 들어올 수 있습니다.");
+                UiKit.Tooltip(_transport[1], "입력과 상태를 UDP로 보냅니다. UDP가 연결된 플레이어만 들어올 수 있습니다.");
                 lobby.BuildRoomNetwork(UiKit.Rect(root, "GameNetwork", 640, 224, 576, 340));
                 UiKit.Button(root, "Back", "이전", 64, 688, 192, 48, ButtonKind.Secondary, () => view.Show(LobbyScreen.Create));
                 UiKit.Button(root, "Confirm", "확인", 1024, 688, 192, 48, ButtonKind.Primary, () =>

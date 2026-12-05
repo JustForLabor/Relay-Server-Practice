@@ -57,7 +57,7 @@ namespace Relay.Lobby
         {
             if (State != LobbyState.Offline)
             {
-                ShowError("네트워크 조건은 연결 해제 후 바꿀 수 있습니다");
+                ShowError("네트워크 조건은 연결을 해제한 뒤 바꿀 수 있습니다");
                 return;
             }
             Simulation = simulation;
@@ -148,12 +148,12 @@ namespace Relay.Lobby
         {
             if (State != LobbyState.Offline)
             {
-                ShowError("연결 설정은 접속 중 잠겨 있습니다. 먼저 연결 해제하세요");
+                ShowError("접속 중에는 연결 설정을 바꿀 수 없습니다. 먼저 연결을 해제하세요");
                 return false;
             }
             if (string.IsNullOrWhiteSpace(host) || port < 1 || port > 65535)
             {
-                ShowError("서버 주소와 포트(1–65535)를 확인하세요");
+                ShowError("서버 주소와 포트(1-65535)를 확인하세요");
                 return false;
             }
             Host = host.Trim();
@@ -278,7 +278,7 @@ namespace Relay.Lobby
             // 알파벳 밖 글자도 서버는 틀린 코드로 센다(5번이면 끊김). 오타로 횟수를 쓰지 않게 여기서 거른다.
             if (!Protocol.IsValidRoomCode(code))
             {
-                ShowError("코드는 6글자, 0 · 1 · O · I를 뺀 대문자와 숫자입니다");
+                ShowError("코드는 6글자입니다(0, 1, O, I를 뺀 대문자와 숫자)");
                 return;
             }
             if (!CheckRoomAction(null, "JOIN_BY_CODE", "비공개 코드 " + code, () => JoinByCode(code)))

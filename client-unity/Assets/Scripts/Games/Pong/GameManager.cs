@@ -199,11 +199,11 @@ namespace Pong.Game
 
         private static readonly string[] PolicyMeanings =
         {
-            "진행마다 입력 1개를 씁니다. 큐가 비면 직전 방향을 반복합니다.",
-            "큐에 2개 이상 쌓이면 한 진행에 2개까지 써서 따라잡습니다.",
-            "진행 뒤 큐에 1개만 남기고 오래된 입력을 버립니다.",
-            "진행마다 이동 예산이 1씩 쌓이고(최대 4) 예산만큼 몰아서 씁니다. 큐가 비면 패들이 멈춥니다.",
-            "서버는 FIFO + Hold와 같습니다. 클라이언트가 피드백을 보고 송신 간격을 0.97–1.03배로 조절합니다.",
+            "tick마다 입력을 1개씩 처리합니다. 큐가 비면 직전 방향을 유지합니다.",
+            "큐에 2개 이상 쌓이면 한 tick에 2개까지 처리합니다.",
+            "큐에 1개만 남기고 오래된 입력은 버립니다.",
+            "tick마다 이동 예산이 1씩 쌓이고(최대 4) 한 번에 몰아서 처리합니다. 큐가 비면 패들이 멈춥니다.",
+            "서버 처리는 FIFO + Hold와 같습니다. 클라이언트가 서버 피드백을 보고 송신 간격을 0.97-1.03배로 조절합니다.",
         };
 
         /// <summary>방 생성 화면 왼쪽 열: 승리 점수와 상대. 값은 누르는 즉시 다음 방 생성에 쓰인다.</summary>
@@ -211,7 +211,7 @@ namespace Pong.Game
         {
             Text winTitle = UiKit.Text(parent, "WinScoreLabel", "승리 점수", 0, 0, 100, 22, 16, UiKit.Muted);
             winTitle.rectTransform.sizeDelta = new Vector2(winTitle.preferredWidth, 22);
-            UiKit.Tooltip(winTitle, "이 점수에 먼저 닿으면 이깁니다 · 1–21점");
+            UiKit.Tooltip(winTitle, "먼저 이 점수에 도달하면 승리합니다. 1-21점");
             Text win = null;
             win = UiKit.Stepper(parent, "WinScore", 0, 30, 440, 52, step =>
             {
@@ -222,7 +222,7 @@ namespace Pong.Game
 
             Text opponentTitle = UiKit.Text(parent, "OpponentLabel", "상대", 0, 128, 100, 22, 16, UiKit.Muted);
             opponentTitle.rectTransform.sizeDelta = new Vector2(opponentTitle.preferredWidth, 22);
-            UiKit.Tooltip(opponentTitle, "봇을 고르면 이 프로그램이 서버에 한 번 더 접속해 내가 만든 방에 들어옵니다. 서버에게는 보통 플레이어와 같습니다.");
+            UiKit.Tooltip(opponentTitle, "봇을 고르면 봇이 방에 들어와 상대가 됩니다. 서버는 봇을 일반 플레이어와 똑같이 처리합니다.");
             UiChoice opponent = UiKit.Segment(parent, "Opponent", 0, 158, 440, 52, 8, new[] { "사람", "봇" },
                 ButtonKind.Plain, 4f, index => _vsBot = index == 1);
             opponent.Select(_vsBot ? 1 : 0);
@@ -235,7 +235,7 @@ namespace Pong.Game
         {
             Text title = UiKit.Text(parent, "PolicyLabel", "Input Buffer", 0, 0, 100, 22, 16, UiKit.Muted);
             title.rectTransform.sizeDelta = new Vector2(title.preferredWidth, 22);
-            UiKit.Tooltip(title, "서버가 입력 큐를 처리하는 방식입니다. 방을 만든 사람이 정하고 서버가 모든 플레이어에게 같게 적용합니다.");
+            UiKit.Tooltip(title, "서버가 입력 큐를 처리하는 방식입니다. 방을 만든 사람이 정하고 방 전체에 적용됩니다.");
             _draftPolicy = input_policy;
             _policyChoice = UiKit.RadioList(parent, "Policy", 0, 40, 576, 48, 60, PongPolicies.Labels, index => _draftPolicy = index);
             _policyChoice.Select(_draftPolicy);
