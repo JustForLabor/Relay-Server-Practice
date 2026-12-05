@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using Relay.Net;
 using Relay.Session;
 using Relay.UI;
@@ -99,6 +101,27 @@ namespace Relay.Lobby
         public bool BindSettled => Bind == UdpState.Bound || Bind == UdpState.Failed;
         /// <summary>들어간 방의 전송 방식(ROOM_JOINED). 방 밖이면 null. 게임 데이터의 길은 이 값이 정한다.</summary>
         public RoomTransport? Transport => Room?.Transport;
+
+        private const string RecentServersKey = "recentServers";
+        private const int RecentServersMax = 3;
+
+        /// <summary>접속에 성공한 "주소:포트"를 최근 것부터 최대 3개. 접속 화면의 최근 접속 버튼이 쓴다.</summary>
+        public static List<string> RecentServers()
+        {
+            string saved = PlayerPrefs.GetString(RecentServersKey, "");
+            return saved.Length == 0 ? new List<string>() : new List<string>(saved.Split('\n'));
+        }
+
+        private void RememberServer()
+        {
+            List<string> list = RecentServers();
+            string server = Host + ":" + Port.ToString(CultureInfo.InvariantCulture);
+            list.Remove(server);
+            list.Insert(0, server);
+            if (list.Count > RecentServersMax) list.RemoveRange(RecentServersMax, list.Count - RecentServersMax);
+            PlayerPrefs.SetString(RecentServersKey, string.Join("\n", list));
+            PlayerPrefs.Save();
+        }
 
         /// <summary>
         /// 같은 오브젝트의 게임을 붙이고(게임 화면이 로비 화면 아래에 놓이게 먼저) 로비 화면을 만든 뒤, 자동 실행 옵션이 있으면 접속한다.
@@ -417,6 +440,7 @@ namespace Relay.Lobby
                     var w = Welcome.Parse(f.Payload);
                     Log.Write($"WELCOME conn_id={w.ConnId} games={w.Games.Count}");
                     State = LobbyState.Lobby;
+                    RememberServer();
                     Game = w.Games.Find(g => g.GameId == _game.GameId);
                     if (Game == null)
                         ShowError($"서버에 이 게임(game_id {_game.GameId})이 없습니다");

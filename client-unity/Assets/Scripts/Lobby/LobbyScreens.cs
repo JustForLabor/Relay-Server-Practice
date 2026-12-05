@@ -29,8 +29,10 @@ namespace Relay.Lobby
             private readonly LobbyView _view;
             private readonly InputField _host, _port;
             private readonly Button _env, _connect;
-            private readonly Text _progress;
+            private readonly Text _progress, _recentLabel;
             private readonly UiTooltip _envTip;
+            private readonly Button[] _recent = new Button[3];
+            private List<string> _recentServers = new List<string>();
             private bool _dirty = true;
             private LobbyState _shown;
 
@@ -46,6 +48,13 @@ namespace Relay.Lobby
                 _port = UiKit.Field(root, "Port", 784, 300, 216, 5);
                 _port.contentType = InputField.ContentType.IntegerNumber;
                 _port.text = lobby.Port.ToString(CultureInfo.InvariantCulture);
+                _recentLabel = UiKit.Text(root, "RecentLabel", "최근 접속", 280, 399, 80, 22, 16, UiKit.Muted);
+                for (int i = 0; i < _recent.Length; i++)
+                {
+                    int slot = i;
+                    _recent[i] = UiKit.Button(root, "Recent" + i, "", 368 + i * 192, 394, 184, 32, ButtonKind.Secondary,
+                        () => PickRecent(slot), 4f, 14);
+                }
                 _env = UiKit.Button(root, "EnvButton", "내 환경", 280, 440, 180, 48, ButtonKind.Secondary,
                     () => view.Show(LobbyScreen.Env));
                 _envTip = UiKit.Tooltip(_env, "");
@@ -70,6 +79,15 @@ namespace Relay.Lobby
                 if (lobby.ConfigureConnection(_host.text, port, lobby.Simulation)) lobby.Connect();
             }
 
+            /// <summary>최근 접속 버튼의 "주소:포트"를 입력칸에 채운다. 접속은 접속 버튼으로 한다.</summary>
+            private void PickRecent(int slot)
+            {
+                string server = _recentServers[slot];
+                int colon = server.LastIndexOf(':');
+                _host.text = server.Substring(0, colon);
+                _port.text = server.Substring(colon + 1);
+            }
+
             public void Refresh()
             {
                 LobbyController lobby = _view._lobby;
@@ -80,6 +98,16 @@ namespace Relay.Lobby
                 UiKit.Enable(_host, offline);
                 UiKit.Enable(_port, offline);
                 UiKit.Enable(_env, offline);
+                _recentServers = LobbyController.RecentServers();
+                _recentLabel.gameObject.SetActive(_recentServers.Count > 0);
+                for (int i = 0; i < _recent.Length; i++)
+                {
+                    bool has = i < _recentServers.Count;
+                    _recent[i].gameObject.SetActive(has);
+                    if (!has) continue;
+                    UiKit.Label(_recent[i]).text = _recentServers[i];
+                    UiKit.Enable(_recent[i], offline);
+                }
                 UiKit.Label(_connect).text = offline ? "접속" : "취소";
                 UiKit.SetKind(_connect, offline ? ButtonKind.Primary : ButtonKind.Secondary);
                 _progress.text = offline ? "" : "접속 중";
